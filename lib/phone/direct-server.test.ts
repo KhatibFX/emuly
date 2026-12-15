@@ -284,6 +284,8 @@ test("an agent feed closes with 4002 at its time limit, and revoke closes it at 
     if (!limited.ok) return;
     const code = await new Promise(resolve => limited.socket.once("close", resolve));
     assert.equal(code, 4002);
+    // The server drops the feed on its own close event, which can come just after the agent's.
+    for (let tries = 0; t.server.clients.size > 0 && tries < 50; tries++) await new Promise(resolve => setTimeout(resolve, 10));
     assert.equal(t.server.clients.size, 0);
 
     const revoked = await open(t.server.port, `/agent?ticket=${agentTicket()}`);
