@@ -2,6 +2,7 @@ import { KeyboardTools } from "@/components/shell/keyboard-tools";
 import { HeroPhone } from "@/components/marketing/hero-phone";
 import { Topbar } from "@/components/shell/topbar";
 import { Suspense } from "react";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -15,6 +16,13 @@ import { env } from "../../lib/env";
 import { SELF_HOST } from "../../lib/selfhost";
 import { verifiedSignatureAgent } from "../../lib/auth/web-bot-auth.ts";
 import s from "../../components/console.module.css";
+
+/** Search results show this line. Agents and tools read it before the page, so it names device sign-in in plain,
+    docs-style words. Link previews keep the site-wide Open Graph text from the root layout. */
+export const metadata: Metadata = {
+  description: "Sign in to Emuly with GitHub. Scripts and AI agents can use device sign-in instead: "
+    + "POST /v1/agent/device, or get a code at /device/start. See /llms.txt.",
+};
 
 type Props = { searchParams: Promise<{ error?: string | string[]; next?: string | string[]; passkeyDemo?: string }> };
 
