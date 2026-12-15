@@ -16,7 +16,8 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
 async function SettingsShell({ children }: { children: React.ReactNode }) {
   const user = await requireUser();
   // A browser signed in with a code (/device/start) has the agent limits: no settings, which also hold
-  // keys and webhook secrets. The user opens Settings in their own browser.
+  // keys and webhook secrets. The user opens Settings in their own browser. This only shows the message:
+  // each page must also call settingsUser(), because Next sends a page's data even when the layout hides it.
   if (user.authKind === "agent") return <>
     <Topbar nav={[{ label: "Phones" }, { label: "Settings", on: true }]}>
       <Avatar initials={user.initials} login={user.login} avatarUrl={user.avatarUrl} />

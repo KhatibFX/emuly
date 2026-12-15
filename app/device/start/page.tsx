@@ -45,13 +45,12 @@ async function DeviceStartContent() {
 
 function Pending({ userCode }: { userCode: string }) {
   const link = `${env.baseUrl}/link?code=${encodeURIComponent(userCode)}`;
-  return <>
+  return <WaitForApproval key={userCode}>
     <p className={s.sub}>Your sign-in code is <strong data-user-code={userCode}>{userCode}</strong>. Ask your user to
       open <strong>{link}</strong> and approve this code. It lasts 10 minutes. This page signs in by itself once
       they approve.</p>
     <Scope />
-    <WaitForApproval key={userCode} />
-  </>;
+  </WaitForApproval>;
 }
 
 function Scope() {

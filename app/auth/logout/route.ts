@@ -5,6 +5,7 @@ import { cookies } from "next/headers";
 import { destroySession, getSession } from "../../../lib/auth/session";
 import { cookieName, cookieOptions } from "../../../lib/auth/auth-cookies";
 import { agentCookieShape } from "../../../lib/auth/browser-agent.ts";
+import { agentViewer } from "../../../lib/auth/viewer-store.ts";
 import { asyncDb } from "../../../lib/data/async-db";
 import { findAgentKey, revokeAgentKey } from "../../../lib/data/agents";
 import { revokeDirect } from "../../../lib/phone/phone-runner";
@@ -21,7 +22,11 @@ export async function POST(request: Request) {
   const agentKey = store.get(cookieName("agent"))?.value;
   if (agentCookieShape(agentKey)) {
     const identity = await findAgentKey(asyncDb(), agentKey).catch(() => null);
-    if (identity) await revokeAgentKey(asyncDb(), identity.userId, identity.keyId).catch(() => false);
+    if (identity) {
+      await revokeAgentKey(asyncDb(), identity.userId, identity.keyId).catch(() => false);
+      // Only this browser's video: the user may be watching the same phone.
+      waitUntil(revokeDirect(identity.userId, undefined, agentViewer(identity).id).catch(() => {}));
+    }
     store.set(cookieName("agent"), "", cookieOptions(0));
   }
   // Close this user's direct streams. It runs after the answer, so logout stays fast.

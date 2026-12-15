@@ -1,4 +1,4 @@
-import { getSession } from "../../../../lib/auth/session";
+import { getViewer } from "../../../../lib/auth/viewer";
 import { asyncDb } from "../../../../lib/data/async-db";
 import { eventStream } from "../../../../lib/shared/event-stream";
 import { PHONE_ID } from "../../../../lib/shared/phone-name";
@@ -26,7 +26,7 @@ async function readDisplay(userId: number, id: string): Promise<{ width: number;
 }
 
 async function handleGET(request: Request) {
-  const session = await getSession();
+  const session = await getViewer();
   if (!session) return new Response(null, { status: 401 });
   const params = new URL(request.url).searchParams;
   // ?check=1: a tab that closed its idle stream asks every 30 s whether anything changed. One small

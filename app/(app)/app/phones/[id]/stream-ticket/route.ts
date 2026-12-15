@@ -1,5 +1,5 @@
 import { issueSharedStreamTicket } from "../../../../../../lib/phone/shared-stream-ticket";
-import { getSession } from "../../../../../../lib/auth/session";
+import { getViewer } from "../../../../../../lib/auth/viewer";
 import { findPhone } from "../../../../../../lib/phone/phones";
 import { runnerStream } from "../../../../../../lib/phone/phone-runner";
 import { createPhoneStreamApi } from "../../../../../../lib/phone/phone-stream-api";
@@ -8,7 +8,7 @@ import { phoneObservations } from "../../../../../../lib/phone/phone-observation
 import { directStream } from "../../../../../../lib/phone/direct-stream";
 import { streamSessionUser } from "../../../../../../lib/phone/stream-session-user";
 
-const stream = createPhoneStreamApi({ user: streamSessionUser(getSession), phone: findPhone, open: runnerStream, issue: ticket => issueSharedStreamTicket(asyncDb(), ticket), direct: input => directStream(input), observation: (userId, id) => phoneObservations(asyncDb()).issue({ userId, id }) });
+const stream = createPhoneStreamApi({ user: streamSessionUser(getViewer), phone: findPhone, open: runnerStream, issue: ticket => issueSharedStreamTicket(asyncDb(), ticket), direct: input => directStream(input), observation: (userId, id) => phoneObservations(asyncDb()).issue({ userId, id }) });
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   return stream(request, (await context.params).id);
 }

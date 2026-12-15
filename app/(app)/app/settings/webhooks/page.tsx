@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { requireUser } from "../../../../../lib/auth/auth";
+import { settingsUser } from "../../../../../lib/auth/auth";
 import { webhookControl } from "../../../../../lib/webhooks/webhook-control";
 import { WebhookSettings } from "@/components/settings/webhook-settings";
 import s from "../../../../../components/console.module.css";
@@ -33,7 +33,8 @@ function WebhooksSkeleton() {
 }
 
 async function WebhooksContent() {
-  const user = await requireUser();
+  const user = await settingsUser();
+  if (!user) return null;
   const service = webhookControl();
   const hooks = await service.list(user.id);
   const recent = Object.fromEntries(await Promise.all(hooks.map(async hook => [hook.id, (await service.deliveries(user.id, hook.id)).slice(0, 5)])));

@@ -1,5 +1,5 @@
 "use client";
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { pollBrowserDevice, startBrowserDevice, type BrowserDevicePoll, type BrowserDeviceStart } from "@/app/actions/browser-device";
 import s from "@/components/link/link.module.css";
@@ -24,8 +24,9 @@ const ENDED: Record<Exclude<BrowserDevicePoll["status"], "pending" | "approved">
   none: "This code expired or was already used.",
 };
 
-/** Checks every few seconds whether the user approved the code, then opens the console. */
-export function WaitForApproval() {
+/** Checks every few seconds whether the user approved the code, then opens the console.
+    `children` is the code and its instructions: they go away when the code is over. */
+export function WaitForApproval({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [status, setStatus] = useState<BrowserDevicePoll["status"]>("pending");
   useEffect(() => {
@@ -40,7 +41,7 @@ export function WaitForApproval() {
     const timer = setInterval(() => { void check(); }, POLL_MS);
     return () => { stopped = true; clearInterval(timer); };
   }, [status, router]);
-  if (status === "pending") return <p className={s.foot} role="status">Waiting for approval. This page checks every 5 seconds.</p>;
+  if (status === "pending") return <>{children}<p className={s.foot} role="status">Waiting for approval. This page checks every 5 seconds.</p></>;
   if (status === "approved") return <p className={s.foot} role="status">Approved. Opening the console…</p>;
   return <>
     <p className={s.error} role="alert">{ENDED[status]}</p>

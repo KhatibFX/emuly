@@ -41,3 +41,13 @@ export const requireUser = cache(async () => {
   if (!user) redirect("/login");
   return user;
 });
+
+/**
+ * The user of a settings page, or null for an agent. Each settings page calls this before it reads
+ * data and returns null for null. The layout shows the message, but it cannot protect a page: Next
+ * renders the page anyway and sends its data in the response.
+ */
+export async function settingsUser() {
+  const user = await requireUser();
+  return user.authKind === "agent" ? null : user;
+}

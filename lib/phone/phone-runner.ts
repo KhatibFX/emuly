@@ -1,5 +1,6 @@
 import "server-only";
 import { asyncDb } from "../data/async-db.ts";
+import { viewerSource } from "../auth/viewer-store.ts";
 import { getAccessToken } from "../github/github-token.ts";
 import { openCodespacePort } from "../github/codespace-tunnel.ts";
 import { createEmulyLinks, type RunnerPath, type AppsPath, type LinksPath, type AppsRequest, type AdbRequest, type ProxyRequest, type RecordingAction } from "./phone-link.ts";
@@ -24,13 +25,14 @@ const NEED_SQL: Record<CodespaceNeed, string> = {
 };
 /**
  * The codespace of this user's phone when the phone is in the needed state and the user is not
- * blocked. With `sessionId`, the browser session must also still be valid.
+ * blocked. With `sessionId` (a viewer id), that session or agent key must also still be valid.
  */
 async function codespaceFor(userId: number, id: string, { need, sessionId }: { need: CodespaceNeed; sessionId?: string }) {
-  const session = sessionId ? "\n    AND EXISTS(SELECT 1 FROM sessions WHERE id = ? AND user_id = ? AND expires_at > ?)" : "";
+  const viewer = sessionId ? viewerSource(sessionId) : null;
+  const session = viewer ? `\n    AND EXISTS(SELECT 1 FROM ${viewer.table} s WHERE s.id = ? AND s.user_id = ? AND ${viewer.valid})` : "";
   const row = (await asyncDb().execute({ sql: `SELECT codespace_name FROM phones WHERE user_id = ? AND id = ? AND ${NEED_SQL[need]}
     AND EXISTS(SELECT 1 FROM users WHERE id = ? AND blocked = 0)${session}`,
-    args: sessionId ? [userId, id, userId, sessionId, userId, new Date().toISOString()] : [userId, id, userId] })).rows[0] as unknown as { codespace_name: string } | undefined;
+    args: viewer ? [userId, id, userId, viewer.id, userId, new Date().toISOString()] : [userId, id, userId] })).rows[0] as unknown as { codespace_name: string } | undefined;
   if (!row) throw new Error("Phone is not available");
   return row.codespace_name;
 }
@@ -47,14 +49,15 @@ export async function runnerRequest(userId: number, id: string, path: RunnerPath
 /**
  * Closes a user's direct (port 8791) streams on every running phone. Best effort: a phone that
  * can't be reached keeps no ticket longer than 30 s. Off when the direct path is off.
+ * `viewer` (viewer-store.ts) closes only that browser's streams; a runner older than 84 closes all of them.
  */
-export async function revokeDirect(userId: number, phoneId?: string) {
+export async function revokeDirect(userId: number, phoneId?: string, viewer?: string) {
   if (!process.env.EMULY_DIRECT_SECRET) return;
   const rows = (await asyncDb().execute({ sql: `SELECT id, codespace_name FROM phones WHERE user_id = ? AND state = 'running'${phoneId ? " AND id = ?" : ""}`,
     args: phoneId ? [userId, phoneId] : [userId] })).rows as unknown as { id: string; codespace_name: string }[];
   // At most 3 s, so a phone that does not answer can't slow down delete or logout.
   const limit = new Promise(resolve => setTimeout(resolve, 3_000).unref?.());
-  await Promise.race([limit, Promise.allSettled(rows.map(row => links().request({ userId, id: row.id, codespaceName: row.codespace_name }, "/direct/revoke", { userId })
+  await Promise.race([limit, Promise.allSettled(rows.map(row => links().request({ userId, id: row.id, codespaceName: row.codespace_name }, "/direct/revoke", viewer ? { userId, viewer } : { userId })
     .then(response => response.body?.cancel())))]);
 }
 export function closeRunner(userId: number, id: string, codespaceName: string, reason?: string) {
@@ -116,7 +119,7 @@ export async function runnerProxy(id: string, token: string, path: string, init:
   return response;
 }
 
-/** A lease on the runner's private stream socket. sessionId: a browser session that must still be valid; agents pass none. */
+/** A lease on the runner's private stream socket. sessionId: a viewer id (viewer-store.ts) that must still be valid; /v1 agents pass none. */
 export async function runnerStream(userId: number, id: string, sessionId?: string) {
   return links().stream({ userId, id, codespaceName: await codespaceFor(userId, id, { need: "ready", sessionId }) });
 }

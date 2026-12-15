@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { asyncDb } from "../../../../../lib/data/async-db";
-import { requireUser } from "../../../../../lib/auth/auth";
+import { settingsUser } from "../../../../../lib/auth/auth";
 import { streamQuality } from "../../../../../lib/shared/display-settings";
 import { DisplaySettings } from "@/components/settings/display-settings";
 import s from "../../../../../components/console.module.css";
@@ -12,6 +12,7 @@ export default function DisplayPage() {
 }
 
 async function DisplayContent() {
-  const user = await requireUser();
+  const user = await settingsUser();
+  if (!user) return null;
   return <DisplaySettings initial={await streamQuality(asyncDb(), user.id)} />;
 }

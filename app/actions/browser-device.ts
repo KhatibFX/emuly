@@ -36,10 +36,12 @@ export async function pollBrowserDevice(): Promise<BrowserDevicePoll> {
   if (!pending) return { status: "none" };
   const result = await pollDeviceCode(asyncDb(), pending.deviceCode, Date.now(), BROWSER_DEVICE_KEY_NAME);
   if (result.status === "pending" || result.status === "slow_down") return { status: "pending" };
-  store.set(cookieName("device"), "", cookieOptions(0));
   if (result.status === "approved") {
+    store.set(cookieName("device"), "", cookieOptions(0));
     store.set(cookieName("agent"), result.key, cookieOptions(AGENT_COOKIE_MAX_AGE));
     return { status: "approved" };
   }
+  // Keep the device cookie: a cookie change re-renders the page, which would drop this answer at once.
+  // The code is spent, so the cookie opens nothing. It expires on its own, or a new code replaces it.
   return { status: result.status === "denied" ? "denied" : "expired" };
 }

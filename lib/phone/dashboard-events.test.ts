@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createClient } from "../data/async-database.ts";
 import { migrateHosted } from "../data/hosted-migrations.ts";
 import { eventStream, HEARTBEAT } from "../shared/event-stream.ts";
-import { dashboardEventReader } from "./dashboard-events.ts";
+import { changeKey, dashboardEventReader } from "./dashboard-events.ts";
 
 const session = { id: "test-session", userId: 1, expiresAt: "9999-01-01T00:00:00.000Z" };
 
@@ -476,4 +476,16 @@ test("the stream leaves out a links row from before the phone's last start", asy
   const next = await read();
   assert.ok(next && next !== HEARTBEAT);
   assert.deepEqual(next.links, { "phone-aaaa": summary }, "the runner's push for this run is shown");
+});
+
+test("a browser agent reads live events with its key, until the key is revoked, expired or used for another user", async t => {
+  const database = await fixture(t);
+  await database.execute(`INSERT INTO agent_keys (id, user_id, name, key_hash, created_at, expires_at)
+    VALUES (5, 1, 'Agent browser sign-in', 'hash-5', '2026-11-08', '9999-01-01T00:00:00.000Z'),
+           (6, 1, 'Agent browser sign-in', 'hash-6', '2026-11-08', '2026-11-09T00:00:00.000Z')`);
+  assert.equal(typeof await changeKey(database, { id: "agent:5", userId: 1 }), "string");
+  assert.equal(await changeKey(database, { id: "agent:5", userId: 2 }), undefined, "another user");
+  assert.equal(await changeKey(database, { id: "agent:6", userId: 1 }), undefined, "expired");
+  await database.execute("UPDATE agent_keys SET revoked_at = '2026-11-10' WHERE id = 5");
+  assert.equal(await changeKey(database, { id: "agent:5", userId: 1 }), undefined, "revoked");
 });

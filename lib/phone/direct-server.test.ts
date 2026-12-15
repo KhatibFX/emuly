@@ -103,6 +103,20 @@ test("no ticket, an old ticket, another phone's ticket, a replayed ticket, and a
   } finally { await t.done(); }
 });
 
+test("revoke with a viewer closes only that browser and refuses its older tickets", async () => {
+  const t = await start();
+  try {
+    const owner = await open(t.server.port, `/stream?ticket=${ticket()}`);
+    const agent = await open(t.server.port, `/stream?ticket=${ticket({ sessionId: "agent:5" })}`);
+    assert.equal(owner.ok && agent.ok, true);
+    const older = ticket({ sessionId: "agent:5" }), ownerOlder = ticket();
+    assert.equal(t.server.revoke(8, { viewer: "agent:5" }), 0, "another user's revoke closes nothing");
+    assert.equal(t.server.revoke(7, { viewer: "agent:5" }), 1);
+    assert.equal((await open(t.server.port, `/stream?ticket=${older}`)).ok, false);
+    assert.equal((await open(t.server.port, `/stream?ticket=${ownerOlder}`)).ok, true, "the user's own view still opens");
+  } finally { await t.done(); }
+});
+
 test("revoke closes the user's open socket within 1 second and refuses older tickets", async () => {
   const t = await start();
   try {

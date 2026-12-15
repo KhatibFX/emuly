@@ -624,9 +624,9 @@ const routes = {
   },
 
   // Private: closes direct (port 8791) sockets. Emuly calls it on logout, stop, and delete.
-  "POST /direct/revoke": ({ userId }) => {
+  "POST /direct/revoke": ({ userId, viewer }) => {
     if (userId !== undefined && !Number.isSafeInteger(userId)) throw new HttpError(400, "bad user");
-    return { closed: direct.revoke(userId) };
+    return { closed: direct.revoke(userId, { viewer: typeof viewer === "string" ? viewer : undefined }) };
   },
 
 };
