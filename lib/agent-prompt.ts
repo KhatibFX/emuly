@@ -14,12 +14,30 @@ function prompt(baseUrl: string, keyLine: string) {
   points at my instance and every step is the same. Guide: docs/SELF-HOST.md in the
   https://github.com/codewarnab/emuly repository.
 ` : "";
+  // For agents with a browser but no shell and no HTTP client. Self-host has no sign-in, so it needs no code.
+  const browserOnly = SELF_HOST ? "" : `
+## If you can only use a browser
+
+Use this section only when you have no shell and cannot send HTTP requests. Then skip every
+other section, and do not use a setup code.
+
+1. Open ${base}/device/start in your browser and click **Get a sign-in code**.
+2. Give me the link and the code from that page. I open the link in my own browser and approve.
+   Never sign in to GitHub for me, and never ask me for a password.
+3. Keep the page open. It signs in by itself a few seconds after I approve, and opens ${base}/app.
+   If the code was denied, stop and ask me. If it expired, click **Get a new code**.
+4. Click **Open phone** on a phone, **Wake** a stopped one, or ask me before you click **New phone**: it uses my GitHub hours.
+   On the phone page, click the live screen to tap, and type to send text.
+5. Ask me first before you wipe app data, uninstall an app that you did not install, or post anything public.
+   You cannot delete phones or change settings. Tell me when one of those is needed.
+6. When the task is done, open the account menu and click **Log out**.
+`;
   return `Set me up with an Android phone using Emuly.
 
 - Emuly base URL: ${base}
 ${selfHostNote}- ${keyLine}
 - Prompt version: ${AGENT_RUNBOOK_VERSION}
-
+${browserOnly}
 ## 0. Where you run
 
 Find out, without asking me, where you run and where I sit. On Linux or macOS run:
