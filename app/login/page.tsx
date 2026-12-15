@@ -27,6 +27,11 @@ export const metadata: Metadata = {
 type Props = { searchParams: Promise<{ error?: string | string[]; next?: string | string[]; passkeyDemo?: string }> };
 
 export default function LoginPage(props: Props) {
+  /* Known gap, left for later (seen on /device/start December 15, 2026; this page loads the same way): for a split
+     second before the content streams in, an agent that reads the accessibility tree sees only "Skip to content",
+     this empty main labeled "Loading sign-in", and stray symbols from the phone animation. There is no heading
+     and no sign-in button yet, so an agent that reads too early may think sign-in is broken. People see nothing.
+     Possible fix: put the sign-in options (device sign-in, /llms.txt) in this fallback. */
   return <Suspense fallback={<main className={`${s.app} ${s.login}`} aria-label="Loading sign-in" />}>
     <LoginContent {...props} />
   </Suspense>;

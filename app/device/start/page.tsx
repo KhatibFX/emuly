@@ -15,6 +15,11 @@ export const metadata = { title: "Sign in with a code — Emuly", robots: { inde
 
 /** Sign-in for AI agents that can only browse: the device flow of POST /v1/agent/device, in a page. */
 export default function DeviceStartPage() {
+  /* Known gap, left for later (seen December 15, 2026): for a split second before the content streams in, an
+     agent that reads the accessibility tree sees only "Skip to content", this empty main labeled "Loading sign-in",
+     and stray symbols from content not yet shown (the list's ticks and the phone animation). There is no heading
+     and no sign-in button yet, so an agent that reads too early may think sign-in is broken. People see nothing.
+     Possible fix: put the sign-in options (device sign-in, /llms.txt) in this fallback. */
   return <Suspense fallback={<main className={s.page} aria-label="Loading sign-in" />}>
     <DeviceStartContent />
   </Suspense>;
