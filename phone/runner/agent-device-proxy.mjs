@@ -14,7 +14,7 @@
 // opened 0600 and the token never touches the runner's output.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { accessSync, chmodSync, closeSync, constants, mkdirSync, mkdtempSync, openSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -76,6 +76,35 @@ export function findOnPath(name, path = process.env.PATH ?? "") {
 /** Our own daemon state directory, so another agent-device CLI cannot replace the daemon. */
 export function daemonStateDir(home = homedir()) {
   return join(home, STATE_DIR_NAME);
+}
+
+/**
+ * False only when /proc proves that no agent-device daemon has this number. After a wake, another
+ * program, or a thread of one, can have it.
+ */
+function daemonMayRun(pid, proc) {
+  try {
+    if (Number(/^Tgid:\s*(\d+)/m.exec(readFileSync(join(proc, String(pid), "status"), "utf8"))?.[1]) !== pid) return false;
+    return /agent-device.*daemon\.[jt]s/.test(readFileSync(join(proc, String(pid), "cmdline"), "utf8"));
+  } catch (error) { return error?.code !== "ENOENT" && error?.code !== "ESRCH"; }
+}
+
+/**
+ * Removes the registration of a daemon that is gone, such as one from before a codespace stop.
+ * agent-device does this itself, except when the old number is now a thread: kill(pid, 0) finds it,
+ * ps does not, and each start fails with "Daemon replacement could not be confirmed".
+ * @returns {string[]} the names that were removed
+ */
+export function removeDeadDaemonState(stateDir, proc = "/proc") {
+  if (!existsSync(join(proc, "self"))) return []; // not Linux: no proof
+  return [["daemon.json", "daemon.json"], ["daemon.lock", "daemon.lock/owner.json"]].filter(([name, record]) => {
+    try {
+      const pid = JSON.parse(readFileSync(join(stateDir, record), "utf8"))?.pid;
+      if (!Number.isSafeInteger(pid) || pid <= 0 || daemonMayRun(pid, proc)) return false;
+      rmSync(join(stateDir, name), { recursive: true, force: true });
+      return true;
+    } catch { return false; } // absent or unreadable: agent-device decides
+  }).map(([name]) => name);
 }
 
 /** SDK directories the daemon must find on PATH: adb and the emulator console binary. */
@@ -161,6 +190,8 @@ function scheduleRestart() {
 
 function launch() {
   if (state.stopped || !state.binary) return;
+  const removed = removeDeadDaemonState(state.stateDir);
+  if (removed.length) console.log(`agent-device proxy: removed ${removed.join(" and ")} of a daemon that is gone`);
   const token = randomBytes(32).toString("base64url");
   // The CLI only accepts its auth token as a flag, so it is visible in this process's
   // argv; the runner never prints it and the policy file holds no secret.

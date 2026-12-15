@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { daemonPolicy, findOnPath, forwardHeaders, info, policyJson,
-  proxyArguments, proxyEnv } from "../../phone/runner/agent-device-proxy.mjs";
+  proxyArguments, proxyEnv, removeDeadDaemonState } from "../../phone/runner/agent-device-proxy.mjs";
 // These tests need POSIX paths, file modes or a shell script, so they skip on Windows.
 const posixOnly = { skip: process.platform === "win32" };
 
@@ -53,6 +53,35 @@ test("the daemon sees the SDK on PATH, the SDK roots, and no idle reap", posixOn
   assert.equal(env.HOME, "/home/ubuntu", "the rest of the environment is passed through");
   // An empty PATH still yields a PATH that starts with the SDK dirs.
   assert.equal(proxyEnv("/sdk", {}).PATH, ["/sdk/platform-tools", "/sdk/emulator"].join(delimiter));
+});
+
+test("state of a daemon that is gone is removed, state of a live one stays", async () => {
+  const root = await mkdtemp(join(tmpdir(), "agent-device-state-"));
+  const proc = join(root, "proc"), stateDir = join(root, "state"), lock = join(stateDir, "daemon.lock");
+  const addProcess = async (pid: number, tgid: number, cmdline: string) => {
+    await mkdir(join(proc, String(pid)), { recursive: true });
+    await writeFile(join(proc, String(pid), "status"), `Name:\tx\nTgid:\t${tgid}\nPid:\t${pid}\n`);
+    await writeFile(join(proc, String(pid), "cmdline"), cmdline);
+  };
+  const after = async (pid: unknown) => {
+    await mkdir(lock, { recursive: true });
+    await writeFile(join(stateDir, "daemon.json"), JSON.stringify({ pid }));
+    await writeFile(join(lock, "owner.json"), JSON.stringify({ pid }));
+    removeDeadDaemonState(stateDir, proc);
+    return (await readdir(stateDir)).sort();
+  };
+  const daemon = "node\0/lib/node_modules/agent-device/dist/src/internal/daemon.js\0";
+  const kept = ["daemon.json", "daemon.lock"];
+  try {
+    await addProcess(10, 10, daemon);
+    await addProcess(11, 10, daemon); // a thread: it has the same command line as its process
+    await addProcess(12, 12, "qemu-system-x86_64\0");
+    assert.deepEqual(await after(99), kept, "without /proc there is no proof");
+    await mkdir(join(proc, "self"));
+    assert.deepEqual(await after(10), kept, "a live daemon");
+    assert.deepEqual(await after("x"), kept, "no usable number");
+    for (const pid of [99, 11, 12]) assert.deepEqual(await after(pid), [], `nothing, a thread or another program: ${pid}`);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test("PATH lookup finds only executable files", posixOnly, async () => {
