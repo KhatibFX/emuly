@@ -178,10 +178,19 @@ export function llmsTxt(base: string, skillUrl: string, guides: { path: string; 
 
 Emuly gives you and your AI agents a free Android emulator in the cloud. Each phone runs in the user's own GitHub Codespace with KVM acceleration. Agents control it over an HTTP API: screenshots, UI tree, taps, text, APK installs, adb and screen recording.
 
+Sign-in for agents is the device sign-in (RFC 8628). The user approves each agent; no password or GitHub token reaches the agent.
+
+1. \`POST ${b}/v1/agent/device\` returns \`device_code\`, \`user_code\`, \`verification_uri_complete\` and \`interval\`.
+2. The user opens \`verification_uri_complete\` (${b}/link?code=...) and approves. That page lists what the key can and cannot do.
+3. \`POST ${b}/v1/agent/device/token\` with \`{"device_code": "..."}\`, every \`interval\` seconds, returns \`key\` once the user approves.
+4. Each API call sends the key as \`Authorization: Bearer <key>\`. A key lasts 90 days. A 401 means the key is missing or no longer valid: sign in again.
+
+Agents that can only use a browser get a code at ${b}/device/start, and the user approves it at ${b}/link.
+
 ## Docs
 
 - [Home](${b}/index.md): what Emuly is, and common questions
-- [Agent setup prompt](${b}/agent.md): paste this into a coding agent to get a phone
+- [Agent sign-in and setup](${b}/agent.md): how an agent gets a key, as a prompt to paste into a coding agent
 - [Agent playbook](${skillUrl}): how an agent starts, drives and stops phones over the API
 ${guideLines}
 - [FAQ](${b}/faq.md): every question about cost, limits, GitHub permissions and agents
