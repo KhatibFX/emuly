@@ -29,6 +29,30 @@ test("a row takes the text inside it once, and a nested control stays its own el
   ]), ["Wi-Fi, Connected", "Wi-Fi on, switch", "Below"]);
 });
 
+const toggle = (over: Partial<UiNode>) => box({ id: "a:id/switchWidget", class: "Switch", flags: ["checkable"], ...over });
+
+test("a switch with no name takes the title of its own row", () => {
+  assert.deepEqual(labels([
+    box({ bounds: [0, 100, 1000, 300], flags: ["clickable"] }),
+    box({ text: "Automatic time zone", bounds: [50, 120, 700, 180] }),
+    box({ text: "Uses mobile networks", bounds: [50, 190, 700, 250] }),
+    toggle({ bounds: [800, 120, 950, 250] }),
+    box({ bounds: [0, 300, 1000, 500], flags: ["clickable"] }),
+    toggle({ bounds: [50, 320, 150, 450] }),
+    box({ text: "Use location", bounds: [200, 320, 700, 380] }),
+  ]), ["Automatic time zone, Uses mobile networks", "Automatic time zone, switch", "Use location", "Use location, switch"]);
+});
+
+test("a switch keeps its id as the label when its title is not clear", () => {
+  const last = (nodes: UiNode[]) => labels(nodes).at(-1);
+  const title = box({ text: "Title", bounds: [50, 120, 400, 180] });
+  // Two switches in one row, a text above with no row, and a clickable background around all.
+  assert.equal(last([box({ bounds: [0, 100, 1000, 300], flags: ["clickable"] }), title,
+    toggle({ bounds: [500, 120, 600, 250] }), toggle({ bounds: [800, 120, 950, 250] })]), "switchWidget, switch");
+  assert.equal(last([title, toggle({ bounds: [800, 190, 950, 250] })]), "switchWidget, switch");
+  assert.equal(last([box({ bounds: [0, 0, 1000, 2000], flags: ["clickable"] }), title, toggle({ bounds: [800, 120, 950, 250] })]), "switchWidget, switch");
+});
+
 test("a clickable background does not take the text of the whole screen", () => {
   assert.deepEqual(labels([box({ bounds: [0, 0, 1000, 2000], flags: ["clickable"] }), box({ text: "Hello" })]), ["Hello"]);
 });

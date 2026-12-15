@@ -40,9 +40,9 @@ export function screenElements(input: unknown[], screenWidth: number, screenHeig
     const [x2, y2] = [Math.min(screenWidth, node.bounds[2]!), Math.min(screenHeight, node.bounds[3]!)];
     if (x2 <= x1 || y2 <= y1) continue;
     let name = ownText(node);
-    const background = area([x1, y1, x2, y2]) > screenWidth * screenHeight * MAX_ROW_AREA;
+    const maxRow = screenWidth * screenHeight * MAX_ROW_AREA, background = area([x1, y1, x2, y2]) > maxRow;
     if (!name && actionable(node)) {
-      name = (!background ? takeText(nodes, index, used) : "") || idText(node);
+      name = (!background ? takeText(nodes, index, used) || rowTitle(nodes, index, maxRow) : "") || idText(node);
     }
     if (!name) continue;
     const role = has(node, "password") ? undefined : ROLES[node.class?.split(".").at(-1) ?? ""];
@@ -64,4 +64,24 @@ function takeText(nodes: UiNode[], index: number, used: Set<UiNode>): string {
     if (text) { texts.push(text); used.add(node); }
   }
   return texts.join(", ");
+}
+
+/**
+ * The title of the row that a switch or a checkbox with no name is in, or "". Android settings have such
+ * rows: "Automatic time zone" and an unnamed switch. A wrong name is worse than none, so only the closest
+ * clickable row counts, and only when it holds no other switch.
+ */
+function rowTitle(nodes: UiNode[], index: number, maxRow: number): string {
+  const control = nodes[index]!;
+  if (!has(control, "checkable")) return "";
+  const start = nodes.findLastIndex((node, at) => at < index && actionable(node) && inside(control.bounds, node.bounds));
+  const row = nodes[start];
+  if (!row || area(row.bounds) > maxRow) return "";
+  let title = "";
+  for (const node of nodes.slice(start + 1)) {
+    if (!inside(node.bounds, row.bounds)) break;
+    if (node !== control && has(node, "checkable")) return "";
+    if (!title && !actionable(node) && !has(node, "password")) title = ownText(node);
+  }
+  return title;
 }
