@@ -185,6 +185,13 @@ const HELPERS: Record<string, Helper> = {
     out.fix ??= { same_request: true };
   },
   rate_limited(out) {
+    // The account limit on installs (lib/phone/app-admission.ts). Each phone holds one slot, and a phone with a
+    // slot is not refused, so both installs are on other phones. Reading a finished install there frees its slot.
+    if (typeof out.message === "string" && out.message.startsWith("Two installations are already active.")) {
+      out.fix ??= { method: "GET", path: "/v1/phones" };
+      out.hint ??= "Two other phones on this account have an active install. List the phones (fix), then read GET /v1/phones/{id}/app-installs on each other running phone. Wait for one install to end, or cancel one only if you started it or the user agrees. Then send this install again.";
+      return;
+    }
     out.hint ??= "Wait retry_after seconds. To wait for a phone, use GET /v1/phones/{id}?wait_for=ready instead of starting it again.";
   },
   not_installed(out, id) {

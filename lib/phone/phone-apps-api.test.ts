@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { addAgentHelp } from "../agent-help.ts";
 import { createPhoneAppsApi } from "./phone-apps-api.ts";
 
 const request = (method: string, body?: string, origin = "https://emuly.test") => new Request("https://emuly.test/v1/phones/one/apps", {
@@ -250,6 +251,19 @@ test("an uppercase UUID key (uuidgen on macOS) reaches the runner in lowercase",
   await api(request("POST", JSON.stringify({ source: "url", key, url: "https://example.com/app.apk" })), "one", ["app-installs"]);
   await api(request("POST", JSON.stringify({ key, url: "https://example.com/a.json", dest: "/sdcard/Download/a.json" })), "one", ["file-fetches"]);
   assert.deepEqual(keys, [key.toLowerCase(), key.toLowerCase()]);
+});
+
+test("the two-install limit tells the agent to check installs on its other phones, not to wait for a phone", async () => {
+  const api = createPhoneAppsApi({ user: async () => ({ id: 73 }), phone: () => ({ state: "running", android_state: "ready" }),
+    runner: async () => { assert.fail("a refused install must not reach the runner"); },
+    sharedAdmission: { current: async () => undefined, claim: async () => false, release: async () => {} } });
+  const reply = await api(request("POST", JSON.stringify({ source: "url", key: "11111111-1111-4111-8111-111111111111", url: "https://example.com/app.apk" })), "one", ["app-installs"]);
+  assert.equal(reply.status, 429);
+  const context = { status: 429, pathname: "/v1/phones/one/app-installs", headers: new Headers(), baseUrl: "https://emuly.test" };
+  const help = addAgentHelp(await reply.json(), context);
+  assert.deepEqual(help.fix, { method: "GET", path: "/v1/phones" });
+  assert.match(String(help.hint), /app-installs on each other running phone/);
+  assert.match(String(addAgentHelp({ error: "rate_limited", message: "Too many requests." }, context).hint), /wait_for=ready/);
 });
 
 test("invalid_input holds an example body for the same source, and the route accepts that example", async () => {

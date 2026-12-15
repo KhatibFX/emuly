@@ -248,6 +248,9 @@ The file copy to the phone has started and cannot be cancelled. Wait for it to f
 ## rate_limited
 Too many requests. Wait `retry_after` seconds. To wait for a phone, use
 `GET /v1/phones/<id>?wait_for=ready` instead of starting it again.
+For "Two installations are already active", two other phones on the account have an active install. List the
+phones (`fix`) and read `GET /v1/phones/<id>/app-installs` on each other running phone. Wait for one to end, or
+cancel one only if you started it or the user agrees. Then send the install again.
 
 ## recording_busy
 A recording runs. Read it (`fix`). Stop it only if you started it. Do not stop the user's recording.
