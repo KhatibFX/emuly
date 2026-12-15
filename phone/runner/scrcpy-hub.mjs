@@ -1,3 +1,4 @@
+import { nalUnits, spsSize } from "./mp4-mux.mjs";
 import { controlMessage } from "./scrcpy-protocol.mjs";
 
 // One scrcpy session per stream quality, shared by all viewers of that quality.
@@ -42,6 +43,17 @@ const ptsOf = packet => packet.length >= 9 ? Number(packet.readBigUInt64BE(1)) :
 const CONFIG = 2, KEY = 1, AUDIO = 4;
 const OPEN = 1;
 
+/** The picture size in a config packet, or null. */
+function sizeOf(packet) {
+  try { return spsSize(nalUnits(packet.subarray(17)).find(unit => (unit[0] & 31) === 7)); } catch { return null; }
+}
+/**
+ * The end of a touch that started before the picture changed its size (a rotation). scrcpy ignores a touch
+ * with the old size, so the finger stays down. Its old position has no meaning now: cancel the touch.
+ */
+const endTouch = (input, size) => size && (input.width !== size.width || input.height !== size.height)
+  ? { ...input, ...size, action: "cancel", x: 0, y: 0 } : input;
+
 /**
  * @param {{ open: (quality: string) => Promise<any>, share?: boolean, lingerMs?: number,
  *   switchLingerMs?: number, now?: () => number, capabilities?: string[] }} options
@@ -66,7 +78,7 @@ export function createHub({ open, share = true, lingerMs = LINGER_MS, switchLing
     const key = share ? quality : `${quality}#${++serial}`;
     const live = entries.get(key);
     if (live && !live.ended) return live;
-    const entry = { key, quality, viewers: new Set(), session: null, config: null, audioConfig: null, replay: [], replayBytes: 0, ended: false,
+    const entry = { key, quality, viewers: new Set(), session: null, config: null, size: null, audioConfig: null, replay: [], replayBytes: 0, ended: false,
       linger: undefined, resetAt: -Infinity, clipboard: null };
     entries.set(key, entry);
     entry.ready = open(quality).then(session => {
@@ -99,7 +111,7 @@ export function createHub({ open, share = true, lingerMs = LINGER_MS, switchLing
     // frames of almost the same size (measured on Android 16: 772, 773, 772, ...). Those are no change.
     if (now() - frameAt < 60 || Math.abs(packet.length - frameBytes) > 3) changedAt = now();
     frameAt = now(); frameBytes = packet.length;
-    if (flags & CONFIG) { entry.config = packet; entry.replay = []; entry.replayBytes = 0; }
+    if (flags & CONFIG) { entry.config = packet; entry.size = sizeOf(packet); entry.replay = []; entry.replayBytes = 0; }
     else if (flags & KEY) { entry.replay = [packet]; entry.replayBytes = packet.length; }
     else if (entry.replay.length) {
       entry.replay.push(packet); entry.replayBytes += packet.length;
@@ -183,7 +195,7 @@ export function createHub({ open, share = true, lingerMs = LINGER_MS, switchLing
         closed = true;
         clearTimeout(timer);
         if (entry.session) {
-          for (const input of touches.values()) entry.session.write(controlMessage({ ...input, action: "cancel" }, { pointerBase }));
+          for (const input of touches.values()) entry.session.write(controlMessage(endTouch({ ...input, action: "cancel" }, entry.size), { pointerBase }));
           for (const key of keys) entry.session.write(controlMessage({ type: "key", key, action: "up" }));
         }
         if (entry.clipboard?.viewer === viewer) entry.clipboard = null;
@@ -220,7 +232,7 @@ export function createHub({ open, share = true, lingerMs = LINGER_MS, switchLing
           inputAccepted = false;
           return;
         }
-        const bytes = controlMessage(input, { pointerBase });
+        let bytes = controlMessage(input, { pointerBase });
         // A keyframe request comes from the browser decoder (stale video), not from the user.
         if (input.type === "keyframe") { requestKeyframe(entry); return; }
         if (!control) return viewer.close();
@@ -228,8 +240,10 @@ export function createHub({ open, share = true, lingerMs = LINGER_MS, switchLing
         if (input.type === "hover") { entry.session.write(bytes); return; }
         inputAccepted = true;
         if (input.type === "touch") {
-          if (["up", "cancel"].includes(input.action)) touches.delete(input.pointer);
-          else touches.set(input.pointer, input);
+          if (["up", "cancel"].includes(input.action)) {
+            touches.delete(input.pointer);
+            bytes = controlMessage(endTouch(input, entry.size), { pointerBase });
+          } else touches.set(input.pointer, input);
         }
         if (input.type === "key" && input.action) {
           if (input.action === "up") keys.delete(input.key); else keys.add(input.key);

@@ -43,6 +43,10 @@ test("scrcpy controls match independent big-endian wire fixtures and reject unsa
   const touch = controlMessage({ type: "touch", action: "down", pointer: 1, x: 10, y: 20, width: 720, height: 1280 });
   assert.equal(touch.toString("hex"), "020000000000000000010000000a0000001402d00500ffff0000000000000000");
   assert.equal(controlMessage({ type: "touch", action: "up", pointer: 1, x: 10, y: 20, width: 720, height: 1280 }).readUInt16BE(22), 0);
+  // scrcpy forgets a finger only after an "up", so a cancel is a "cancel" (3) and then an "up" (1).
+  const cancel = controlMessage({ type: "touch", action: "cancel", pointer: 1, x: 10, y: 20, width: 720, height: 1280 }, { pointerBase: 32 });
+  assert.equal(cancel.toString("hex"), "020300000000000000210000000a0000001402d0050000000000000000000000"
+    + "020100000000000000210000000a0000001402d0050000000000000000000000");
   const hover = controlMessage({ type: "hover", action: "move", x: 10, y: 20, width: 720, height: 1280 }, { pointerBase: 32 });
   assert.equal(hover.toString("hex"), "0207ffffffffffffffff0000000a0000001402d0050000000000000000000000");
   // The action button (2) makes scrcpy take the exit for a mouse. Without it, a finger stays down.

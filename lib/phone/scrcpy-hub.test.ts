@@ -239,6 +239,28 @@ test("viewers use separate pointer IDs, and a leaving viewer releases only its o
   hub.closeAll();
 });
 
+test("a touch that ends after a rotation is cancelled with the new picture size", async () => {
+  // Real SPS/PPS from x264, 1080x2400. The touches below start on a picture of another size.
+  const config = Buffer.concat([Buffer.from([CONFIG]), Buffer.alloc(16), Buffer.from("00000001"
+    + "67640032acb20088025bcbe022000003000200000300781e306490" + "00000001" + "68ebc3cb22c0", "hex")]);
+  const { hub, sessions } = setup();
+  const socket = new FakeSocket();
+  hub.attach(socket, "auto"); await flush();
+  const session = sessions[0]!;
+  const touches = () => session.writes.splice(0).filter(bytes => bytes[0] === 2)
+    .map(bytes => ({ actions: bytes.length === 64 ? [bytes[1], bytes[33]] : [bytes[1]], width: bytes.readUInt16BE(18), height: bytes.readUInt16BE(20) }));
+  const touch = { type: "touch", pointer: 0, x: 2000, y: 1, width: 2400, height: 1080 };
+  const cancelled = { actions: [3, 1], width: 1080, height: 2400 };
+  socket.input({ ...touch, action: "down" });
+  session.emit("packet", config); touches();
+  socket.input({ ...touch, action: "up" });
+  assert.deepEqual(touches(), [cancelled], "an up with the old size");
+  socket.input({ ...touch, action: "down" }); touches();
+  socket.close();
+  assert.deepEqual(touches(), [cancelled], "a viewer that leaves");
+  hub.closeAll();
+});
+
 test("a clipboard reply goes only to the viewer that asked", async () => {
   const { hub, sessions } = setup();
   const a = new FakeSocket(), b = new FakeSocket();

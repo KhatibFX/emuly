@@ -79,6 +79,13 @@ export function controlMessage(input, { pointerBase = 0 } = {}) {
     b[1] = { down: 0, up: 1, move: 2, cancel: 3 }[input.action];
     b.writeBigUInt64BE(BigInt(input.pointer + pointerBase), 2);
     b.writeUInt16BE(["up", "cancel"].includes(input.action) ? 0 : 65535, 22);
+    // scrcpy 5.0.1 forgets a finger only after an "up". With a "cancel" alone, the next tap of another
+    // finger is a second finger, and it fails. The "cancel" goes first, so the app does not see a tap.
+    if (input.action === "cancel") {
+      const up = Buffer.from(b);
+      up[1] = 1;
+      return Buffer.concat([b, up]);
+    }
   } else if (type === "hover") {
     // A mouse with no button down, as scrcpy's own window sends it. Android answers hover only
     // from the mouse pointer ID (-1), never from a finger, so pointerBase does not apply.
