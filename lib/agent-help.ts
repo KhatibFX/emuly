@@ -212,6 +212,10 @@ const HELPERS: Record<string, Helper> = {
     if (id && job) out.fix ??= { method: "GET", path: `${phonePath(id)}/app-installs/${job}` };
     out.hint ??= "Read bytesReceived from the installation, then send the next chunk from that offset.";
   },
+  storage_full(out, id) {
+    // A create checks the codespace disk before there is a job, so this error reply needs the help too.
+    if (CODESPACE_DISK.test(String(out.message))) Object.assign(out, { ...codespaceDiskHelp(id), ...out });
+  },
   adb_busy: retrySame,
   recording_busy(out, id) {
     if (id) out.fix ??= { method: "GET", path: `${phonePath(id)}/recording/status` };
@@ -239,7 +243,7 @@ function activeInstallHelp(out: Record<string, unknown>, path: string, active: {
     : { method: "GET", path, repeat_until: { stage: INSTALL_END }, every_s: 5, max_tries: 120 };
   if (active.canCancel === true) out.cancel ??= { method: "POST", path: `${path}/cancel` };
   const wait = active.stage === "uploading"
-    ? "This upload waits for its chunks. If it is yours, send the rest from active.bytesReceived. If bytesReceived does not grow, waiting does not help."
+    ? "This upload waits for its chunks. If it is yours, send the rest from active.bytesReceived, or call complete if bytesReceived equals totalBytes. If bytesReceived does not grow, waiting does not help."
     : "Wait for this install to end (fix), then send your request again.";
   out.hint ??= active.canCancel === true ? `${wait} Cancel it (cancel) only if you started it or the user agrees.` : `${wait} It cannot be cancelled now.`;
 }
@@ -265,6 +269,13 @@ const uploadApk = (id: string | undefined, caller: Caller) =>
   `Download the APK file, then upload it: node ${cliPath(caller)} install ${id ?? "<phone>"} app.apk (without the CLI: POST ${id ? phonePath(id) : "/v1/phones/<phone>"}/app-installs with "source": "upload")`;
 /** runner apps.mjs `space()`: the codespace disk is low, not Android's storage. */
 const CODESPACE_DISK = /free disk space/;
+/** Uninstalling apps does not give space back to the codespace disk, so never ask the user for that. */
+const codespaceDiskHelp = (id: string | undefined): Record<string, unknown> => ({
+  hint: "The codespace disk is too low. Do not uninstall apps: that does not free this disk. An install from a link needs 2 GB free, an upload needs 1 GB plus the APK size, so upload the APK if you sent a link. If that fails too, read the phone (fix), tell the user, and offer to make a new phone. Ask before you delete the old one.",
+  ...(id ? { fix: { method: "GET", path: phonePath(id) } } : {}),
+});
+/** The runner matches a key with finished installs too: the same key gives back the old job, or key_conflict. */
+const NEW_KEY = " Each new install needs a new key.";
 const SETUP_AGAIN = "Follow fix: stop the phone, then start it. The setup installs the missing tools. Then install again.";
 const CHECK_APPS = "List the apps (fix). Install again only if the app or the new version is not there.";
 /** The next step for each code a failed install can have. `{upload}` becomes the upload step (uploadApk). */
@@ -300,12 +311,8 @@ const STAGE_CODE: Record<string, string> = { cancelled: "cancelled", interrupted
 /** The next step of a failed install: `hint`, and `fix` when one call is the step. */
 function installNext(code: string, id: string | undefined, message: unknown, caller: Caller): Record<string, unknown> {
   if (!Object.hasOwn(INSTALL_NEXT, code)) return {};
-  // Uninstalling apps does not give space back to the codespace disk, so do not ask the user for that.
-  if (code === "storage_full" && CODESPACE_DISK.test(String(message))) {
-    return { hint: "The codespace disk is full. Do not uninstall apps: that does not free this disk. Read the phone (fix), tell the user, and offer to make a new phone. Ask before you delete the old one.",
-      ...(id ? { fix: { method: "GET", path: phonePath(id) } } : {}) };
-  }
-  const out: Record<string, unknown> = { hint: INSTALL_NEXT[code]!.replace("{upload}", () => uploadApk(id, caller)) };
+  if (code === "storage_full" && CODESPACE_DISK.test(String(message))) return codespaceDiskHelp(id);
+  const out: Record<string, unknown> = { hint: INSTALL_NEXT[code]!.replace("{upload}", () => uploadApk(id, caller)) + NEW_KEY };
   if (id && INSTALL_NEXT[code] === CHECK_APPS) out.fix = { method: "GET", path: `${phonePath(id)}/apps` };
   if (INSTALL_NEXT[code] === SETUP_AGAIN) restartPhone(out, id);
   return out;

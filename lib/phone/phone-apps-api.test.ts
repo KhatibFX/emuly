@@ -265,6 +265,20 @@ test("uppercase SHA-256 values (Get-FileHash in PowerShell) reach the runner in 
   assert.deepEqual(seen, Array(3).fill(sha256.toLowerCase()));
 });
 
+test("a refused or lost create never frees the slot of the install that runs on the phone", async () => {
+  const old = "22222222-2222-4222-8222-222222222222", key = "11111111-1111-4111-8111-111111111111";
+  let slot: string | undefined = old;
+  const api = createPhoneAppsApi({ user: async () => ({ id: 75 }), phone: () => ({ state: "running", android_state: "ready" }),
+    runner: async () => { throw new Error("tunnel closed"); },
+    sharedAdmission: { current: async () => slot, claim: async (_user: number, _phone: string, next: string) => { slot = next; return true; },
+      release: async (_user: number, _phone: string, done: string) => { if (slot === done) slot = undefined; } } });
+  const create = (extra: object) => api(request("POST", JSON.stringify({ source: "url", key, url: "https://example.com/app.apk", ...extra })), "one", ["app-installs"]);
+  assert.equal((await create({ allowDowngrade: "yes" })).status, 400);
+  assert.equal(slot, old);
+  assert.equal((await create({})).status, 502);
+  assert.equal(slot, old);
+});
+
 test("the two-install limit tells the agent to check installs on its other phones, not to wait for a phone", async () => {
   const api = createPhoneAppsApi({ user: async () => ({ id: 73 }), phone: () => ({ state: "running", android_state: "ready" }),
     runner: async () => { assert.fail("a refused install must not reach the runner"); },

@@ -227,6 +227,10 @@ test("storage_full asks about apps only when Android storage is full, not the co
   const disk = full("The phone needs more free disk space before installation.");
   assert.match(String(disk.hint), /Do not uninstall apps/);
   assert.deepEqual(disk.fix, { method: "GET", path: "/v1/phones/p-1" });
+  // A create answers 507 before there is a job.
+  const refused = addAgentHelp({ error: "storage_full", message: "The phone needs more free disk space before installation." }, ctx(507, "/v1/phones/p-1/app-installs", curl));
+  assert.deepEqual([refused.hint, refused.fix], [disk.hint, disk.fix]);
+  assert.match(String(addJobHelp({ stage: "failed", errorCode: "version_downgrade" }, BASE, JOBS).hint), /new key/);
   assert.match(String(full("The phone does not have enough free storage.").hint), /which ones to uninstall/);
 });
 

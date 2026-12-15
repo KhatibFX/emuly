@@ -119,7 +119,7 @@ async function main() {
     });
     await step("apps: 2 URL installs sent at once: one runs, one gets 409 operation_active; then both succeed", async () => {
       // The runner runs one install at a time per phone (phone/runner/apps.mjs). The second request
-      // must get 409 operation_active with a fix that reads the installs; it then runs after the first.
+      // must get 409 operation_active with the active install and a fix that reads it; it then runs after the first.
       const urls = await Promise.all(URL_PACKAGES.map(fdroidUrl));
       const sent = await Promise.all(urls.map(url => call("POST", `/v1/phones/${id}/app-installs`, { source: "url", key: randomUUID(), url })
         .then(async response => ({ url, status: response.status, body: await response.json() as Json }))));
@@ -127,7 +127,9 @@ async function main() {
       const refused = sent.filter(item => item.status === 409);
       check(ran.length === 1 && refused.length === 1, `statuses ${sent.map(item => item.status).join(", ")}`);
       check(refused[0]!.body.error === "operation_active", `error ${refused[0]!.body.error}`);
-      check(String(refused[0]!.body.fix?.path ?? "").endsWith("/app-installs"), `fix ${JSON.stringify(refused[0]!.body.fix)}`);
+      const active = ran[0]!.body.id;
+      check(refused[0]!.body.active?.id === active, `active ${JSON.stringify(refused[0]!.body.active)}`);
+      check(refused[0]!.body.fix?.path === `/v1/phones/${id}/app-installs/${active}`, `fix ${JSON.stringify(refused[0]!.body.fix)}`);
       if (page) await page.goto(`${BASE}/app/phones/${id}?tab=apps`);
       const first = await finish(id, ran[0]!.body.id);
       check(first.stage === "succeeded", `${ran[0]!.url}: stage ${first.stage}: ${first.message ?? ""}`);

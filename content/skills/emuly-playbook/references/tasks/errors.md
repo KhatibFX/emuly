@@ -117,7 +117,7 @@ The image is larger than 8 MB. Use smaller values (`fps`, `count`, `scale`).
 The upload is not complete, or the file has the wrong size. Read the installation, send the missing chunks, or start the install again.
 
 ## install_failed
-Android did not install the APK. Check the file. Read `message`, and tell the user if you cannot fix it.
+Android did not install the APK. Check the file. Each new install needs a new `key`: the old one gives back the old job. Read `message`, and tell the user if you cannot fix it.
 
 ## installing
 The install has started and cannot be cancelled. Wait for it to finish.
@@ -215,7 +215,7 @@ The chunk offset is not the next byte. Read the installation (`fix`) and send fr
 Another install or file fetch runs on this phone. Read it (`fix`), then wait for it or cancel it.
 For an install, `active` has its `id`, `filename`, `stage`, `bytesReceived` and `totalBytes`. If `fix` has
 `repeat_until`, repeat it until `stage` is one of those values, then send your request again. An upload (`uploading`)
-waits for its chunks: send the rest, or cancel it. `cancel` is the call that stops it.
+waits for its chunks: send the rest, call `complete` if `bytesReceived` equals `totalBytes`, or cancel it. `cancel` is the call that stops it.
 Use `cancel` only if you started that install or the user agrees. An older phone runner sends no `active`.
 
 ## output_too_large
@@ -283,8 +283,8 @@ This is a split APK set. Use a standalone or universal APK.
 The upload area is full. Wait for other uploads to finish, or cancel old ones.
 
 ## storage_full
-The phone has no free storage. If `message` says "free disk space", the codespace disk is full and uninstalling apps
-does not help. Ask the user before you delete apps or files. Then read `GET /v1/phones/:id`. If it has `storage.state` `"old"`, the phone uses an older, larger codespace image: tell the user, and offer to make a new phone. Ask before you delete the old one.
+The phone has no free storage. If `message` says "free disk space", the codespace disk is too low and uninstalling apps
+does not help. An install from a link needs 2 GB free and an upload 1 GB plus the APK size, so upload the APK first. Ask the user before you delete apps or files. Then read `GET /v1/phones/:id`. If it has `storage.state` `"old"`, the phone uses an older, larger codespace image: tell the user, and offer to make a new phone. Ask before you delete the old one.
 
 ## talkback_failed
 A TalkBack step failed on the phone. Send the same step again. If it fails twice, send `{"action":"off"}`, then `{"action":"on"}`.

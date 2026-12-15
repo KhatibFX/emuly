@@ -35,6 +35,13 @@ const failWebPage = () => fail(400, "web_page", "This link returned a web page. 
  */
 export async function downloadApk(input, { signal, maxBytes, write, download = safeDownload }) {
   let type = "", started = false;
+  /** @type {Buffer | undefined} one byte cannot show "PK", so it waits for the next chunk */
+  let held;
+  const begin = async (bytes, total) => {
+    if (isWebPage(type, bytes)) failWebPage();
+    started = true;
+    await write(bytes, total);
+  };
   const result = await download(input, { signal, maxBytes,
     onResponse: ({ status, contentType, encoded }) => {
       type = contentType;
@@ -42,12 +49,14 @@ export async function downloadApk(input, { signal, maxBytes, write, download = s
       if ((encoded && status === 200 || PAGE_REFUSALS.has(status)) && HTML_TYPE.test(contentType)) failWebPage();
     },
     write: async (bytes, total) => {
-      if (!started && isWebPage(type, bytes)) failWebPage();
-      started = true;
-      await write(bytes, total);
+      if (started) return write(bytes, total);
+      const start = held ? Buffer.concat([held, bytes]) : bytes;
+      if (start.length < 2) { held = start; return; }
+      await begin(start, total);
     },
     accept: "application/vnd.android.package-archive, application/octet-stream",
     messages: { tooLarge: "APK files must be 1 GiB or smaller.", encoded: "Use a direct, uncompressed APK download.",
       status: () => "The download server did not return an APK. Check the link." } });
+  if (!started && held?.length) await begin(held, null);
   if (!result.bytes) fail(400, "empty_apk", "The downloaded file is empty.");
 }

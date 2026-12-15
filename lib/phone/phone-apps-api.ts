@@ -126,7 +126,7 @@ export function createPhoneAppsApi({ user, phone, runner, upgrade, sharedAdmissi
     /** The install source the caller sent, so the example in an input error fits it. */
     let source: unknown;
     /** The account admission this request took, so a failed request can give it back. */
-    let claimed: { userId: number; key: string } | null = null;
+    let claimed: { userId: number; key: string; previous?: string } | null = null;
     try {
       const identity = await user();
       if (!identity) bad(401, "Sign in again.");
@@ -211,9 +211,14 @@ export function createPhoneAppsApi({ user, phone, runner, upgrade, sharedAdmissi
             try { url = new URL(input.url); } catch { bad(400, "Enter a direct HTTPS download URL.", { field: "url" }); }
             if (typeof input.url !== "string" || input.url.length > 4096 || url.protocol !== "https:" || url.username || url.password || url.hash || (url.port && url.port !== "443")) bad(400, "Use HTTPS without URL credentials or fragments.", { field: "url" });
           }
+          if (input.sha256 !== undefined && (input.source !== "upload" || typeof input.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(input.sha256))) {
+            bad(400, "sha256 must be the SHA-256 of the APK in hex, for an upload only.", { field: "sha256" });
+          }
+          if (input.allowDowngrade !== undefined && typeof input.allowDowngrade !== "boolean") bad(400, "allowDowngrade must be true or false.", { field: "allowDowngrade" });
+          // Check the whole body before the claim: a bad request must not touch the slot of an install that runs.
           if (sharedAdmission) {
             if (!await sharedAdmission.claim(identity.id, id, input.key)) bad(429, "Two installations are already active. Refresh their status first.");
-            claimed = { userId: identity.id, key: input.key };
+            claimed = { userId: identity.id, key: input.key, previous: admissionKey };
             admissionKey = input.key;
           } else {
           for (const [key, item] of admission) if (item.expires < Date.now()) admission.delete(key);
@@ -221,10 +226,6 @@ export function createPhoneAppsApi({ user, phone, runner, upgrade, sharedAdmissi
           if ((!previous || previous.key !== input.key) && [...admission.values()].filter(item => item.userId === identity.id).length >= 2) bad(429, "Two installations are already active. Refresh their status first.");
           admission.set(admissionId, { userId: identity.id, key: input.key, expires: Date.now() + 1_800_000 });
           }
-          if (input.sha256 !== undefined && (input.source !== "upload" || typeof input.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(input.sha256))) {
-            bad(400, "sha256 must be the SHA-256 of the APK in hex, for an upload only.", { field: "sha256" });
-          }
-          if (input.allowDowngrade !== undefined && typeof input.allowDowngrade !== "boolean") bad(400, "allowDowngrade must be true or false.", { field: "allowDowngrade" });
           const downgrade = input.allowDowngrade === true ? { allowDowngrade: true } : {};
           options.json = input.source === "upload" ? { source: "upload", key: input.key, filename: input.filename, totalBytes: input.totalBytes, ...(input.sha256 ? { sha256: input.sha256 } : {}), ...downgrade }
             : { source: "url", key: input.key, url: input.url, ...downgrade };
@@ -306,7 +307,11 @@ export function createPhoneAppsApi({ user, phone, runner, upgrade, sharedAdmissi
     } catch (error) {
       // The claim named an operation the runner never created. Holding it would block
       // every retry on this account until the lease expired.
-      if (claimed) try { await sharedAdmission?.release(claimed.userId, id, claimed.key); } catch {}
+      // The claim replaced this phone's earlier claim. That install may still run, so put its key back.
+      if (claimed) try {
+        if (claimed.previous && claimed.previous !== claimed.key) await sharedAdmission?.claim(claimed.userId, id, claimed.previous);
+        else await sharedAdmission?.release(claimed.userId, id, claimed.key);
+      } catch {}
       if (error instanceof PhoneResponseError) return apiError("invalid_response", error.message, 502, headers);
       if (error instanceof InputError) {
         const example = error.code === "invalid_input" && request.method === "POST" ? exampleBody(parts.join("/"), source) : undefined;
