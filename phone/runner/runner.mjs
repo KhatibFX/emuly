@@ -735,7 +735,7 @@ const server = createServer(async (req, res) => {
   } catch (error) {
     send(error.status ?? 500, { error: error.status ? error.message : "Phone operation failed.", errorCode: error.code ?? "runner_error",
       ...(error.ran !== undefined ? { ran: error.ran } : {}), ...(error.replayed ? { replayed: true } : {}),
-      ...(error.reason ? { reason: error.reason } : {}) });
+      ...(error.reason ? { reason: error.reason } : {}), ...(error.active ? { active: error.active } : {}) });
   }
 }).listen(PORT, "127.0.0.1", () => console.log(`runner listening on 127.0.0.1:${PORT}`));
 

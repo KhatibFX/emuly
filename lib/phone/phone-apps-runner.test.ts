@@ -61,7 +61,12 @@ test("Runner restart expires incomplete uploads and raises seq; cancellation fre
   try {
     const apps = await createApps(deps);
     const operation = await apps.create({ source: "upload", key: randomUUID(), filename: "test.apk", totalBytes: 5 });
-    await assert.rejects(apps.create({ source: "upload", key: randomUUID(), filename: "next.apk", totalBytes: 5 }));
+    await assert.rejects(apps.create({ source: "upload", key: randomUUID(), filename: "next.apk", totalBytes: 5 }),
+      (error: { code: string; active: Record<string, unknown> }) => {
+        assert.equal(error.code, "operation_active");
+        assert.deepEqual([error.active.id, error.active.stage, error.active.bytesReceived, error.active.key], [operation.id, "uploading", 0, undefined]);
+        return true;
+      });
     const recovered = await createApps(deps);
     assert.equal(recovered.status(operation.id).stage, "expired");
     assert.equal(recovered.status(operation.id).seq, operation.seq + 1, "seq is stored, so the expiry raises it past the old value");

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { addAgentHelp, addJobHelp, callerOf, withAgentHelp } from "./agent-help.ts";
+import { installFinished } from "./phone/phone-apps-contract.ts";
 import { V1_ROUTES } from "./v1-routes.ts";
 
 const BASE = "https://emuly.example";
@@ -157,6 +158,15 @@ test("runner codes get a next step where one helps", () => {
     { method: "GET", path: "/v1/phones/p-1/file-fetches" });
   assert.deepEqual(addAgentHelp({ error: "operation_active", message: "x" }, ctx(409, "/v1/phones/p-1/app-installs", curl)).fix,
     { method: "GET", path: "/v1/phones/p-1/app-installs" });
+  // With the active install, the exact wait and cancel calls.
+  const job = "/v1/phones/p-1/app-installs/11111111-1111-4111-8111-111111111111";
+  const blocked = (active: object) => addAgentHelp({ error: "operation_active", message: "x", active: { id: job.slice(-36), ...active } }, ctx(409, "/v1/phones/p-1/app-installs", curl));
+  const downloading = blocked({ stage: "downloading", canCancel: true });
+  assert.equal((downloading.fix as { path: string }).path, job);
+  for (const stage of (downloading.fix as any).repeat_until.stage) assert.equal(installFinished(stage), true);
+  assert.deepEqual(downloading.cancel, { method: "POST", path: `${job}/cancel` });
+  assertRoute(downloading.fix as never); assertRoute(downloading.cancel as never);
+  assert.equal(blocked({ stage: "installing", canCancel: false }).cancel, undefined);
   // A missing setup tool: stop, wait for stopped, start, wait for ready.
   const restart = addAgentHelp({ error: "ffmpeg_missing", message: "x" }, ctx(503, "/v1/phones/p-1/recording/grid", curl)).fix as Record<string, any>;
   assert.deepEqual([restart.path, restart.then.path, restart.then.then.path, restart.then.then.then.path],

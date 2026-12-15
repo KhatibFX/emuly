@@ -211,6 +211,9 @@ The chunk offset is not the next byte. Read the installation (`fix`) and send fr
 
 ## operation_active
 Another install or file fetch runs on this phone. Read it (`fix`), then wait for it or cancel it.
+For an install, `active` has its `id`, `filename`, `stage`, `bytesReceived` and `totalBytes`. Repeat `fix` until
+`stage` is one of the values in `repeat_until`, then send your request again. `cancel` is the call that stops it.
+Use `cancel` only if you started that install or the user agrees. An older phone runner sends no `active`.
 
 ## output_too_large
 The adb output is too big to send back (`ran: true`, so it ran). Write it to a file on the phone, then

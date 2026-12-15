@@ -187,6 +187,8 @@ const HELPERS: Record<string, Helper> = {
   operation_active(out, id, { pathname }) {
     // One install and one file fetch at a time: read the active one, then wait for it or cancel it.
     const jobs = /\/file-fetches(\/|$)/.test(pathname) ? "file-fetches" : "app-installs";
+    const active = out.active as { id?: unknown; stage?: unknown; canCancel?: unknown } | undefined;
+    if (id && jobs === "app-installs" && typeof active?.id === "string") activeInstallHelp(out, `${phonePath(id)}/app-installs/${active.id}`, active);
     if (id) out.fix ??= { method: "GET", path: `${phonePath(id)}/${jobs}` };
   },
   offset_conflict(out, id, { pathname }) {
@@ -213,6 +215,17 @@ const HELPERS: Record<string, Helper> = {
   },
 };
 
+/** The exact wait and cancel calls for the install that blocks a new one. */
+function activeInstallHelp(out: Record<string, unknown>, path: string, active: { stage?: unknown; canCancel?: unknown }) {
+  out.fix ??= { method: "GET", path, repeat_until: { stage: INSTALL_END }, every_s: 5, max_tries: 120 };
+  if (active.canCancel === true) out.cancel ??= { method: "POST", path: `${path}/cancel` };
+  // An upload moves only when its owner sends chunks, so a wait alone can last until the upload expires.
+  const wait = active.stage === "uploading"
+    ? "This upload waits for its chunks. If it is yours, send the rest from active.bytesReceived. If bytesReceived does not grow, waiting does not help."
+    : "Wait for this install to end (fix), then send your request again.";
+  out.hint ??= active.canCancel === true ? `${wait} Cancel it (cancel) only if you started it or the user agrees.` : `${wait} It cannot be cancelled now.`;
+}
+
 /** The phone setup is missing a tool. A new start runs the setup again, and the setup installs it. */
 function restartPhone(out: Record<string, unknown>, id: string | undefined) {
   if (!id) return;
@@ -223,6 +236,7 @@ function retrySame(out: Record<string, unknown>) {
   out.fix ??= { same_request: true };
 }
 
+const INSTALL_END = ["succeeded", "failed", "cancelled", "expired", "interrupted"];
 /** Job states whose code tells the agent what went wrong. */
 const FAILED_JOB = new Set(["failed", "interrupted", "cancelled"]);
 /** Bodies that hold install or file fetch jobs. Success replies stay unread on every other route. */

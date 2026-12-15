@@ -59,18 +59,33 @@ export function parseAppInstalls(value: unknown): { operations: AppInstall[] } {
   return result as { operations: AppInstall[] };
 }
 
+/** The install that blocks a new one, in an `operation_active` error. */
+export type ActiveInstall = Pick<AppInstall, "id" | "source" | "filename" | "stage" | "bytesReceived" | "totalBytes" | "canCancel" | "updatedAt">;
+
+/** Only known fields pass. An old runner sends none, and a bad one is dropped: the error itself still counts. */
+function activeInstall(value: unknown): ActiveInstall | undefined {
+  if (value === undefined) return undefined;
+  try {
+    const { id, source, filename, stage, bytesReceived, totalBytes, canCancel, updatedAt } = parseAppInstall(value);
+    return { id, source, filename, stage, bytesReceived, totalBytes, canCancel, ...(updatedAt ? { updatedAt } : {}) };
+  } catch { return undefined; }
+}
+
 /**
  * An error in the one API shape, `{ error: code, message }`. The runner still sends
  * `{ error: message, errorCode? }`; that form is read too and turned into the API shape.
+ * `operation_active` also keeps `active`, the install that runs now. Other extra fields are dropped.
  */
-export function parsePhoneError(value: unknown): { error: string; message: string } {
+export function parsePhoneError(value: unknown): { error: string; message: string; active?: ActiveInstall } {
   const result = object(value);
   if (result.message !== undefined) {
     requireField(code(result.error) && text(result.message, 2048));
     return { error: canonicalCode(result.error as string), message: result.message as string };
   }
   requireField(text(result.error, 2048) && (result.errorCode === undefined || code(result.errorCode)));
-  return { error: canonicalCode((result.errorCode as string | undefined) ?? "request_failed"), message: result.error as string };
+  const error = canonicalCode((result.errorCode as string | undefined) ?? "request_failed");
+  const active = error === "operation_active" ? activeInstall(result.active) : undefined;
+  return { error, message: result.error as string, ...(active ? { active } : {}) };
 }
 
 export function parseAppOpened(value: unknown): { ok: true } {
