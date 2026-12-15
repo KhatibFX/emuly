@@ -3,7 +3,8 @@
 > Read this file only if the task deletes a phone or hits an unknown error. If not, stop reading now, and do not read the
 > other files in this folder.
 
-Deleting is off by default. Try `DELETE /v1/phones/<id>` once. If the user turned on
+A phone that failed to start (its create failed, so it has no codespace) deletes at once, with no
+approval and no question to the user. Any other phone: deleting is off by default. Try `DELETE /v1/phones/<id>` once. If the user turned on
 **Let agents delete phones without asking**, it deletes and returns `settings_url`. Say
 exactly:
 

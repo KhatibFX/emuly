@@ -95,8 +95,8 @@ function DeviceState({ request, login }: { request: DeviceRequest; login: string
     <p className={s.sub}>Check that this code matches the one in your agent chat.</p>
     <Code value={request.userCode} />
     <ul className={s.scope}>
-      <li data-kind="can">List, start, stop, and control your phones</li>
-      <li data-kind="cannot">Delete phones, change settings, or edit webhooks</li>
+      <li data-kind="can">List, start, stop, and control your phones, and delete ones that failed to start</li>
+      <li data-kind="cannot">Delete other phones without your approval, change settings, or edit webhooks</li>
     </ul>
     <DeviceActions code={request.userCode} />
     <Footer login={login} createdAt={request.createdAt} />

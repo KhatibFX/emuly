@@ -60,7 +60,7 @@ function Pending({ userCode }: { userCode: string }) {
 
 function Scope() {
   return <ul className={s.scope}>
-    <li data-kind="can">List, start, stop, and control your user&apos;s phones</li>
-    <li data-kind="cannot">Delete phones, change settings, or edit webhooks</li>
+    <li data-kind="can">List, start, stop, and control your user&apos;s phones, and delete ones that failed to start</li>
+    <li data-kind="cannot">Delete other phones without your user&apos;s approval, change settings, or edit webhooks</li>
   </ul>;
 }

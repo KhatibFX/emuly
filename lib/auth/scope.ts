@@ -21,4 +21,4 @@ export function manageUrl(path: string) {
 export const AGENT_DEVICE_MESSAGE = "Agent keys cannot approve sign-in requests. Open manage_url to do this yourself.";
 export const AGENT_SETTINGS_MESSAGE = "Agent keys cannot change account settings. Open manage_url to do this yourself.";
 export const AGENT_WEBHOOK_MESSAGE = "Agent keys can create and list webhooks, but cannot change, test or delete them. Open manage_url to do this yourself.";
-export const AGENT_DELETE_PHONE_MESSAGE = "Agent keys cannot delete a phone without approval. Open manage_url to do this yourself.";
+export const AGENT_DELETE_PHONE_MESSAGE = "Agent keys cannot delete this phone without approval. Only a phone that failed to start deletes without approval. Open manage_url to do this yourself.";

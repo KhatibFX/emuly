@@ -185,6 +185,8 @@ Sign-in for agents is the device sign-in (RFC 8628). The user approves each agen
 3. \`POST ${b}/v1/agent/device/token\` with \`{"device_code": "..."}\`, every \`interval\` seconds, returns \`key\` once the user approves.
 4. Each API call sends the key as \`Authorization: Bearer <key>\`. A key lasts 90 days. A 401 means the key is missing or no longer valid: sign in again.
 
+A key can delete a phone that failed to start (its create failed, so it has no codespace) without approval. Deleting any other phone needs the user's approval through \`POST ${b}/v1/phones/<id>/delete-requests\`, unless the user turned on **Let agents delete phones without asking** in Settings › Agents.
+
 Agents that can only use a browser get a code at ${b}/device/start, and the user approves it at ${b}/link.
 
 ## Docs

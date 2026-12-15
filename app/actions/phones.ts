@@ -18,6 +18,9 @@ import { clearAllowanceOverride } from "../../lib/data/settings";
 import { AGENT_DELETE_PHONE_MESSAGE, AGENT_SETTINGS_MESSAGE } from "../../lib/auth/scope";
 import { countAction } from "../../lib/diagnostics/api-usage-route";
 import { PhoneStateError } from "../../lib/phone/phone-errors";
+import { findPhone } from "../../lib/phone/phones";
+import { failedToStart } from "../../lib/phone/failed-start";
+import { recordAgentPhoneDeletion } from "../../lib/data/phone-deletions";
 
 const ACTIONS = new Set(["stopAll", "create", "start", "stop", "keep", "retryBoot", "delete"]);
 
@@ -36,7 +39,11 @@ type MutationResult = { message: string; phoneId?: string; refused?: boolean };
 export async function mutatePhone(_previous: MutationResult, form: FormData): Promise<MutationResult> {
   const user = await requireUser();
   const operation = form.get("operation");
-  if (user.authKind === "agent" && operation === "delete") return { message: AGENT_DELETE_PHONE_MESSAGE };
+  // A browser signed in with a code follows the same rule as DELETE /v1/phones/<id>: the user's switch,
+  // or a phone that failed to start. Every other delete goes through the approval flow.
+  if (user.authKind === "agent" && operation === "delete" && !(await agentMayDelete(user.id, form.get("phoneId")))) {
+    return { message: AGENT_DELETE_PHONE_MESSAGE };
+  }
   let id: string | undefined;
   let message: string;
   let deleted = false;
@@ -74,8 +81,12 @@ export async function mutatePhone(_previous: MutationResult, form: FormData): Pr
       const value = form.get("phoneId");
       if (typeof value !== "string" || !PHONE_ID.test(value)) throw new PhoneInputError("Invalid phone ID");
       if (form.get("confirmation") !== value) throw new PhoneInputError("Type the phone name to confirm.");
+      const stored = user.authKind === "agent" ? await findPhone(user.id, value) : undefined;
       await phoneControl().remove(user.id, value);
       deleted = true;
+      if (stored) {
+        try { await recordAgentPhoneDeletion(asyncDb(), { userId: user.id, phoneName: stored.name, agentKeyId: user.agentKeyId }); } catch {}
+      }
       message = "Phone deleted.";
     } else throw new PhoneInputError("Invalid phone action");
   } catch (error) {
@@ -92,6 +103,13 @@ export async function mutatePhone(_previous: MutationResult, form: FormData): Pr
   if (deleted) redirect("/app");
   if (id) revalidatePath(`/app/phones/${encodeURIComponent(id)}`);
   return { message, phoneId: id, refused };
+}
+
+async function agentMayDelete(userId: number, phoneId: FormDataEntryValue | null) {
+  if ((await userSettings(asyncDb(), userId)).agent_delete_phones) return true;
+  if (typeof phoneId !== "string" || !PHONE_ID.test(phoneId)) return false;
+  const stored = await findPhone(userId, phoneId);
+  return Boolean(stored && failedToStart(stored));
 }
 
 export async function phoneCreationOptions() {

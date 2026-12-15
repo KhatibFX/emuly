@@ -3,13 +3,14 @@ import { json } from "../http.ts";
 import { crossOrigin } from "../auth/origin.ts";
 import type { DatabaseQueries } from "../data/async-database.ts";
 import { createPhoneDeleteRequest, getPhoneDeleteRequest } from "../data/phone-deletions.ts";
+import { failedToStart } from "./failed-start.ts";
 
 type Identity = { id: number; login?: string; authKind?: "session" | "agent"; agentKeyId?: number };
-type PhoneView = { id: string; name: string };
+type PhoneView = { id: string; name: string; state?: string; codespace_name?: string | null };
 type Removal = { ok: true } | { ok: false; status: number; error: string; message: string; retryAfter?: string; extra?: Record<string, unknown> };
 
 
-/** DELETE /v1/phones/<id>. A session always deletes; an agent key needs the user's switch. */
+/** DELETE /v1/phones/<id>. A session always deletes. An agent key needs the user's switch, except for a phone that failed to start. */
 const MAX_WAIT_S = 25;
 const WAIT_STEP_MS = 1000;
 
@@ -20,7 +21,7 @@ const WAIT_STEP_MS = 1000;
 export function agentDeleteRefused(id: string, manageUrl: string) {
   const path = `/v1/phones/${encodeURIComponent(id)}/delete-requests`;
   return { error: "forbidden",
-    message: `Agent keys cannot delete a phone directly. POST ${path} and show the user approve_url. The user can also allow agent deletes at manage_url.`,
+    message: `Agent keys cannot delete this phone directly. Only a phone that failed to start deletes without approval. POST ${path} and show the user approve_url. The user can also allow agent deletes at manage_url.`,
     fix: { method: "POST", path }, manage_url: manageUrl };
 }
 
@@ -37,10 +38,10 @@ export function createPhoneDeleteApi({ user, phone, agentCanDelete, remove, reco
     const identity = await user();
     if (!identity) return json({ error: "unauthorized" }, 401);
     if (crossOrigin(request, identity.authKind)) return json({ error: "forbidden", message: "This request is not allowed from this origin." }, 403);
-    if (identity.authKind === "agent" && !(await agentCanDelete(identity.id))) {
-      return json(agentDeleteRefused(id, settingsUrl()), 403);
-    }
+    const allowed = identity.authKind !== "agent" || await agentCanDelete(identity.id);
     const stored = await phone(identity.id, id);
+    // Without the switch, an agent may delete only a phone that failed to start; it never had a codespace.
+    if (!allowed && !(stored && failedToStart(stored))) return json(agentDeleteRefused(id, settingsUrl()), 403);
     if (!stored) return json({ error: "not_found", message: "Phone not found." }, 404);
     const result = await remove(identity.id, id);
     if (!result.ok) {

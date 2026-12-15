@@ -183,7 +183,8 @@ retry, read logs and code, and restart an app.
 
 Always ask first, and wait for an explicit yes, before you:
 
-- Delete a phone, by any path.
+- Delete a phone, by any path. The one exception is a phone that failed to start: it has no codespace, so
+  delete it without asking (`references/tasks/delete-and-errors.md`).
 - Wipe app data, factory reset, or uninstall an app that you did not install.
 - Create a new phone. It uses the user's core-hours.
 - Install software on the user's computer. This includes the GitHub CLI for a link.

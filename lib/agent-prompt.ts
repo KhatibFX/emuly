@@ -29,7 +29,8 @@ other section, and do not use a setup code.
 4. Click **Open phone** on a phone, **Wake** a stopped one, or ask me before you click **New phone**: it uses my GitHub hours.
    On the phone page, click the live screen to tap, and type to send text.
 5. Ask me first before you wipe app data, uninstall an app that you did not install, or post anything public.
-   You cannot delete phones or change settings. Tell me when one of those is needed.
+   You can delete a phone that failed to start (**⋯** › **Delete**) without asking. You cannot delete other phones
+   or change settings. Tell me when one of those is needed.
 6. When the task is done, open the account menu and click **Log out**.
 `;
   return `Set me up with an Android phone using Emuly.

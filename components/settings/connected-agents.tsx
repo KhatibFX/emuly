@@ -61,7 +61,7 @@ export function ConnectedAgents({ initial, deleteWithoutAsking, deletions }: {
     <p className={s.saveStatus} role="status">{status}</p>
     <label className={s.settingToggle}>
       <span><b>Let agents delete phones without asking</b>
-        <small>Otherwise you approve each delete.</small></span>
+        <small>Otherwise you approve each delete. A phone that failed to start never needs approval.</small></span>
       <input type="checkbox" role="switch" className={s.switch} checked={deletePhones} disabled={pending}
         onChange={event => toggleDeleteWithoutAsking(event.target.checked)} />
     </label>

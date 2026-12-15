@@ -34,7 +34,34 @@ test("switch OFF points an agent DELETE at the approval flow and never deletes",
   assert.match(body.message, /delete-requests/);
   assert.deepEqual(body.fix, { method: "POST", path: `/v1/phones/${stored.id}/delete-requests` });
   assert.equal(body.manage_url, `${base}/app/settings/agents`);
-  assert.deepEqual(calls, ["switch:7"]);
+  assert.deepEqual(calls, ["switch:7", `phone:7:${stored.id}`]);
+});
+
+test("switch OFF still lets an agent DELETE a phone that failed to start", async () => {
+  const failed = { ...stored, state: "error", codespace_name: `pending:${stored.id}` };
+  const { api, calls } = deleteFixture({ phone: async (userId, id) => { calls.push(`phone:${userId}:${id}`); return failed; } });
+  const response = await api(del(), stored.id);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { deleted: true, settings_url: `${base}/app/settings/agents` });
+  assert.deepEqual(calls, ["switch:7", `phone:7:${stored.id}`, `remove:7:${stored.id}`, `record:7:Quiet Falcon:42`]);
+});
+
+test("switch OFF refuses an agent DELETE of a phone that ran and then failed to restart", async () => {
+  for (const phone of [{ ...stored, state: "error", codespace_name: "emuly-quiet-falcon-abc" },
+    { ...stored, state: "stopped", codespace_name: "emuly-quiet-falcon-abc" }, { ...stored, state: "running", codespace_name: "emuly-quiet-falcon-abc" }]) {
+    const { api, calls } = deleteFixture({ phone: async (userId, id) => { calls.push(`phone:${userId}:${id}`); return phone; } });
+    const response = await api(del(), stored.id);
+    assert.equal(response.status, 403, phone.state);
+    assert.deepEqual((await response.json()).fix, { method: "POST", path: `/v1/phones/${stored.id}/delete-requests` });
+    assert.ok(!calls.some(call => call.startsWith("remove:")));
+  }
+});
+
+test("switch OFF answers 403, not 404, for a phone the agent cannot see", async () => {
+  const { api, calls } = deleteFixture();
+  const response = await api(del("/v1/phones/phone-other"), "phone-other");
+  assert.equal(response.status, 403);
+  assert.ok(!calls.some(call => call.startsWith("remove:")));
 });
 
 test("switch ON lets an agent DELETE once and returns settings_url", async () => {
