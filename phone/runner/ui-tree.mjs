@@ -69,8 +69,23 @@ export function displaySize(output, rotation) {
 const FLAGS = [["clickable", "clickable"], ["long-clickable", "long_clickable"], ["scrollable", "scrollable"],
   ["checkable", "checkable"], ["checked", "checked"], ["selected", "selected"], ["focused", "focused"], ["password", "password"]];
 
+const boundsOf = text => /^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$/.exec(text ?? "")?.slice(1).map(Number);
+
 /**
- * @param {string} xml the output of `uiautomator dump`
+ * The part of an app's box that the keyboard does not cover, or null. A tap on a covered part presses a
+ * key. Android drops most covered nodes itself, but not all: the launcher's search results stay.
+ */
+function outsideKeyboard([left, top, right, bottom], [kLeft, kTop, kRight, kBottom]) {
+  if (right <= kLeft || left >= kRight || bottom <= kTop || top >= kBottom) return [left, top, right, bottom];
+  // A keyboard that is narrower than the box (a floating one) leaves it as it is: the keys are on top.
+  if (left < kLeft || right > kRight) return [left, top, right, bottom];
+  if (top < kTop) return [left, top, right, kTop];
+  return bottom > kBottom ? [left, kBottom, right, bottom] : null;
+}
+
+/**
+ * The nodes of an open keyboard come last, so they are on top of the app.
+ * @param {string} xml the output of `uiautomator dump`, or of UiReader.java, which adds <keyboard bounds="...">
  * @param {{ all?: boolean }} options
  */
 export function parseUi(xml, { all = false } = {}) {
@@ -78,18 +93,27 @@ export function parseUi(xml, { all = false } = {}) {
   if (start < 0) return null;
   const rotation = Number(attributes(xml.slice(start, xml.indexOf(">", start)))?.rotation ?? 0);
   const nodes = [];
-  let packageName = null;
-  for (const [tag] of xml.slice(start).matchAll(/<node\b[^>]*>/g)) {
-    const a = attributes(tag);
-    const box = /^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$/.exec(a.bounds ?? "");
-    if (!box) continue;
-    const bounds = box.slice(1).map(Number);
+  const keysAt = xml.indexOf("<keyboard ", start);
+  const keyboard = keysAt < 0 ? undefined : boundsOf(attributes(xml.slice(keysAt, xml.indexOf(">", keysAt))).bounds);
+  let packageName = null, key;
+  for (const match of xml.slice(start).matchAll(/<node\b[^>]*>/g)) {
+    const a = attributes(match[0]);
+    let bounds = boundsOf(a.bounds);
+    const inKeyboard = keyboard !== undefined && start + match.index > keysAt;
+    if (bounds && keyboard && !inKeyboard) bounds = outsideKeyboard(bounds, keyboard);
+    if (!bounds) continue;
     packageName ??= a.package || null;
     const flags = FLAGS.filter(([name]) => a[name] === "true").map(([, flag]) => flag);
     if (a.enabled === "false") flags.push("disabled");
     const visible = bounds[2] > bounds[0] && bounds[3] > bounds[1];
     const useful = a.text || a["content-desc"] || a["resource-id"] || flags.some(flag => flag !== "disabled");
     if (!all && (!visible || !useful)) continue;
+    if (inKeyboard) {
+      // The small "1" in the corner of the "q" key is not a key: a tap there types "q".
+      const action = flags.some(flag => flag === "clickable" || flag === "long_clickable");
+      if (!all && !action && key && bounds[0] >= key[0] && bounds[1] >= key[1] && bounds[2] <= key[2] && bounds[3] <= key[3]) continue;
+      if (action && (a.text || a["content-desc"])) key = bounds;
+    }
     nodes.push({
       // A password never leaves the phone as text. The flag says what the field is.
       ...(a.text && a.password !== "true" ? { text: a.text } : {}),

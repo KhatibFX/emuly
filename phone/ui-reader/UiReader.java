@@ -4,10 +4,12 @@ import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.UiAutomation;
 import android.graphics.Point;
 import android.graphics.Rect;
+import android.graphics.Region;
 import android.os.HandlerThread;
 import android.os.Looper;
 import android.view.Display;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 import java.io.BufferedReader;
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
@@ -32,7 +34,8 @@ import java.util.concurrent.TimeUnit;
  * stdin closes.
  *
  * Request: one line with an id. Answer: "ok <id> <width> <height> <bytes>\n" and then that many bytes of
- * XML, with the attributes of `uiautomator dump`; or "error <id> <text>\n"; the text is "busy" when another tool is connected. Build: build.sh.
+ * XML, with the attributes of `uiautomator dump`. An open Android keyboard comes last: <keyboard bounds>
+ * with the area that it covers, and its keys inside. Or "error <id> <text>\n"; the text is "busy" when another tool is connected. Build: build.sh.
  */
 public final class UiReader {
   private static final long IDLE_MS = 300;
@@ -120,7 +123,8 @@ public final class UiReader {
         .getConstructor(Looper.class, Class.forName("android.app.IUiAutomationConnection")).newInstance(looper, connection);
     UiAutomation.class.getMethod("connect").invoke(automation);
     AccessibilityServiceInfo info = automation.getServiceInfo();
-    info.flags |= AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
+    info.flags |= AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+        | AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS; // For the keyboard.
     automation.setServiceInfo(info);
     return automation;
   }
@@ -136,6 +140,18 @@ public final class UiReader {
     if (root == null) throw new IllegalStateException();
     StringBuilder xml = new StringBuilder(64 * 1024).append("<hierarchy rotation=\"").append(rotation).append("\">");
     write(xml, root, 0);
+    for (AccessibilityWindowInfo window : automation.getWindows()) {
+      if (window.getType() != AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue;
+      Region region = new Region();
+      window.getRegionInScreen(region);
+      if (region.isEmpty()) continue;
+      xml.append("<keyboard");
+      attribute(xml, "bounds", text(region.getBounds()));
+      xml.append('>');
+      AccessibilityNodeInfo keys = window.getRoot();
+      if (keys != null) write(xml, keys, 0);
+      xml.append("</keyboard>");
+    }
     return xml.append("</hierarchy>").toString();
   }
 
@@ -160,13 +176,17 @@ public final class UiReader {
     flag(xml, "long-clickable", node.isLongClickable());
     flag(xml, "password", password);
     flag(xml, "selected", node.isSelected());
-    attribute(xml, "bounds", "[" + bounds.left + "," + bounds.top + "][" + bounds.right + "," + bounds.bottom + "]");
+    attribute(xml, "bounds", text(bounds));
     xml.append('>');
     for (int i = 0; i < node.getChildCount(); i++) {
       AccessibilityNodeInfo child = node.getChild(i);
       if (child != null && child.isVisibleToUser()) write(xml, child, depth + 1);
     }
     xml.append("</node>");
+  }
+
+  private static String text(Rect box) {
+    return "[" + box.left + "," + box.top + "][" + box.right + "," + box.bottom + "]";
   }
 
   private static void flag(StringBuilder xml, String name, boolean value) {

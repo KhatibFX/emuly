@@ -72,3 +72,19 @@ test("the tree has no password text, and the size comes from wm size at the tree
   assert.equal(unknown.width, undefined);
   assert.equal(unknown.count, 1);
 });
+
+test("an open keyboard hides what is behind it, and its keys come last", () => {
+  const node = (bounds: string, desc: string, clickable = true, text = "") =>
+    `<node text="${text}" class="android.view.View" package="app" content-desc="${desc}" clickable="${clickable}" enabled="true" bounds="${bounds}">`;
+  // The shape of the launcher search with Gboard on a 720x1440 phone, 15 Dec 2026.
+  const app = `${node("[0,0][720,1440]", "Home")}${node("[20,100][700,200]", "Clock")}</node>${node("[518,843][652,939]", "Got it")}</node>${node("[604,1335][700,1431]", "Search settings")}</node></node>`;
+  const keyboard = (bounds: string) => `<keyboard bounds="${bounds}">${node("[4,994][75,1095]", "q")}${node("[50,996][70,1020]", "", false, "1")}</node></node>`
+    + `${node("[75,994][146,1095]", "", true)}${node("[90,1000][130,1080]", "", false, "w")}</node></node></keyboard>`;
+  const read = (extra: string) => (parseUi(`<hierarchy rotation="0">${app}${extra}</hierarchy>`)!.nodes as { text?: string; desc?: string; bounds: number[] }[])
+    .map(({ desc, text, bounds }) => [desc ?? text, ...bounds]);
+  assert.deepEqual(read(keyboard("[0,890][720,1440]")), [["Home", 0, 0, 720, 890], ["Clock", 20, 100, 700, 200], ["Got it", 518, 843, 652, 890],
+    ["q", 4, 994, 75, 1095], [undefined, 75, 994, 146, 1095], ["w", 90, 1000, 130, 1080]]);
+  assert.equal(read("").length, 4, "with no keyboard, nothing is hidden");
+  assert.deepEqual(read(keyboard("[300,1000][720,1440]")).slice(0, 3), [["Home", 0, 0, 720, 1440], ["Clock", 20, 100, 700, 200], ["Got it", 518, 843, 652, 939]],
+    "a floating keyboard covers only the boxes under it");
+});
