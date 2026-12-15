@@ -150,6 +150,14 @@ test("every code the runner throws is a known code or an alias, so it gets its d
   for (const target of Object.values(CODE_ALIASES)) assert.ok(isErrorCode(target));
 });
 
+test("an unknown install points to the install list; another not_found on a phone route does not", () => {
+  const gone = addAgentHelp({ error: "not_found", message: "Installation not found." }, ctx(404, "/v1/phones/p-1/app-installs/j/complete", curl));
+  assert.deepEqual(gone.fix, { method: "GET", path: "/v1/phones/p-1/app-installs" });
+  assertRoute(gone.fix as never);
+  assert.match(String(gone.hint), /restart.*clears finished installs.*GET \/v1\/phones\/p-1\/apps /);
+  assert.equal(addAgentHelp({ error: "not_found", message: "This file fetch is unknown." }, ctx(404, "/v1/phones/p-1/file-fetches/j", curl)).fix, undefined);
+});
+
 test("runner codes get a next step where one helps", () => {
   const apps = addAgentHelp({ error: "not_installed", message: "x" }, ctx(404, "/v1/phones/p-1/apps/open", curl));
   assert.deepEqual(apps.fix, { method: "GET", path: "/v1/phones/p-1/apps" });

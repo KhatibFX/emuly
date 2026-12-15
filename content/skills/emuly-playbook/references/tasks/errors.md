@@ -199,6 +199,8 @@ ready, and run a current setup. Do not retry the same call unchanged.
 
 ## not_found
 No such phone (or webhook, or request) on this account. List with `GET /v1/phones` and use a real id.
+For "Installation not found.", list the installs (`fix`). A phone restart or a runner update clears finished
+installs, and each one is cleared after 24 hours. Check the apps before you install again: the app may be there.
 
 ## not_installed
 The app is not on the phone. List apps (`fix`) and use a real `packageId`, or install the app first.

@@ -146,7 +146,14 @@ const HELPERS: Record<string, Helper> = {
     out.fix ??= { method: "POST", path: "/v1/agent/device" };
     out.needs_user ??= true;
   },
-  not_found(out, id) {
+  not_found(out, id, { pathname }) {
+    // The runner's text for an unknown install id (phone/runner/apps.mjs). It drops finished installs when it
+    // starts, and 24 h after they end, so the install may have worked.
+    if (id && out.message === "Installation not found." && /\/app-installs\/[^/]/.test(pathname)) {
+      out.fix ??= { method: "GET", path: `${phonePath(id)}/app-installs` };
+      out.hint ??= `A phone restart or a runner update clears finished installs, and each one is cleared after 24 hours. If the list (fix) does not have this id, check GET ${phonePath(id)}/apps before you install again: the app may already be there.`;
+      return;
+    }
     // Same reply for a deleted phone, a wrong id and another user's phone. The one replaced field:
     // the generic message becomes one with the id, which the caller sent, so it leaks nothing.
     if (!id || out.message !== "Phone not found.") return;
