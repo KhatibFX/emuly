@@ -20,6 +20,8 @@ const USER_CODE_PATTERN = /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
 const USER_CODE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
 const USER_CODE_DIGITS = "23456789";
 const DEVICE_KEY_NAME = "Agent device login";
+/** The key behind a browser signed in at /device/start. Settings lists and revokes it like any key. */
+export const BROWSER_DEVICE_KEY_NAME = "Agent browser sign-in";
 
 export class AgentInputError extends Error {}
 export class AgentDeviceLimitError extends Error {}
@@ -202,7 +204,7 @@ export async function denyDeviceCode(database: DatabaseQueries, rawUserCode: unk
 
 /** Polls a device login. Approval is spent atomically, so the key is minted exactly once. */
 export async function pollDeviceCode(database: Client, rawDeviceCode: unknown,
-  now = Date.now()): Promise<DevicePoll> {
+  now = Date.now(), keyName = DEVICE_KEY_NAME): Promise<DevicePoll> {
   if (typeof rawDeviceCode !== "string" || !DEVICE_CODE_PATTERN.test(rawDeviceCode)) return { status: "invalid" };
   const at = new Date(now).toISOString();
   const hash = sha256(rawDeviceCode);
@@ -219,7 +221,7 @@ export async function pollDeviceCode(database: Client, rawDeviceCode: unknown,
       const spent = await queries.execute({ sql: `UPDATE agent_device_codes SET status = 'used', last_polled_at = ?
         WHERE device_code_hash = ? AND status = 'approved' AND expires_at > ?`, args: [at, hash, at] });
       if (Number(spent.rowsAffected) !== 1) return { status: "used" };
-      return { status: "approved", ...(await insertAgentKey(queries, row.user_id, DEVICE_KEY_NAME, now)) };
+      return { status: "approved", ...(await insertAgentKey(queries, row.user_id, keyName, now)) };
     }
     if (row.last_polled_at && now - Date.parse(row.last_polled_at) < DEVICE_POLL_INTERVAL_MS) {
       return { status: "slow_down" };

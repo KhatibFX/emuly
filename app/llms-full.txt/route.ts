@@ -13,6 +13,6 @@ import { SELF_HOST_SETUP_PROMPT } from "../../lib/selfhost-setup-prompt";
 export async function GET() {
   if (SELF_HOST) await connection();
   const b = env.baseUrl;
-  const parts = [homeMarkdown(b), "# Agent setup prompt\n\n" + buildDevicePrompt(b), skillFile("SKILL.md", b) ?? "", selfHostMarkdown(b, SELF_HOST_SETUP_PROMPT), compareMarkdown(b), ...ARTICLES.map(a => articleMarkdown(a, b))];
+  const parts = [homeMarkdown(b), "# Agent sign-in and setup\n\n" + buildDevicePrompt(b), skillFile("SKILL.md", b) ?? "", selfHostMarkdown(b, SELF_HOST_SETUP_PROMPT), compareMarkdown(b), ...ARTICLES.map(a => articleMarkdown(a, b))];
   return new Response(parts.join("\n\n---\n\n"), { headers: { "cache-control": "public, s-maxage=3600", "content-type": "text/plain; charset=utf-8" } });
 }

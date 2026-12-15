@@ -1,7 +1,7 @@
 import "server-only";
 import { env } from "../env";
 
-export function cookieName(kind: "session" | "state" | "next" | "last" | "passkey" | "passkey_offer" | "passkey_device") {
+export function cookieName(kind: "session" | "state" | "next" | "last" | "passkey" | "passkey_offer" | "passkey_device" | "agent" | "device") {
   return `${env.cookieInsecure ? "" : "__Host-"}emuly_${kind}`;
 }
 

@@ -143,8 +143,8 @@ const HELPERS: Record<string, Helper> = {
     // A bad, revoked or expired key all look the same, on purpose: say nothing about other keys.
     out.reason ??= sent ? "invalid_credentials" : "missing_credentials";
     out.message ??= sent
-      ? "This key or session is not valid any more. Sign in again with the device sign-in."
-      : "No key was sent. Send Authorization: Bearer <key>, or sign in with the device sign-in.";
+      ? "This key or session is not valid any more. Sign in again with the device sign-in. Sign-in details: /llms.txt."
+      : "No key was sent. Send Authorization: Bearer <key>, or sign in with the device sign-in. Sign-in details: /llms.txt.";
     out.fix ??= { method: "POST", path: "/v1/agent/device" };
     out.needs_user ??= true;
   },

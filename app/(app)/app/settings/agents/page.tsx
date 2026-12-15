@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { requireUser } from "../../../../../lib/auth/auth";
+import { settingsUser } from "../../../../../lib/auth/auth";
 import { asyncDb } from "../../../../../lib/data/async-db";
 import { listAgentKeys } from "../../../../../lib/data/agents";
 import { listAgentPhoneDeletions } from "../../../../../lib/data/phone-deletions";
@@ -14,7 +14,8 @@ export default function AgentsPage() {
 }
 
 async function AgentsContent() {
-  const user = await requireUser();
+  const user = await settingsUser();
+  if (!user) return null;
   const database = asyncDb();
   const [keys, settings, deletions] = await Promise.all([
     listAgentKeys(database, user.id),

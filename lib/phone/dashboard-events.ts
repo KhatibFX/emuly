@@ -1,4 +1,4 @@
-import type { Session } from "../auth/session-store.ts";
+import { viewerSource, type Viewer } from "../auth/viewer-store.ts";
 import type { DatabaseQueries } from "../data/async-database.ts";
 import { HEARTBEAT } from "../shared/event-stream.ts";
 import type { AppInstall } from "./phone-apps-contract.ts";
@@ -36,7 +36,7 @@ const DISPLAY_RETRY_MS = 60_000;
 /** One missed idle check can take 30 s. Leave room for the next check without replaying old marks. */
 const ACTION_REPLAY_MS = 60_000;
 
-export function dashboardEventReader(database: DatabaseQueries, session: Session, phone?: PhoneFeedOptions) {
+export function dashboardEventReader(database: DatabaseQueries, session: Viewer, phone?: PhoneFeedOptions) {
   let previousVersion: unknown;
   let previousInstallVersion: unknown;
   let snapshot: Snapshot | undefined;
@@ -137,17 +137,18 @@ export function dashboardEventReader(database: DatabaseQueries, session: Session
  * The user's change counters, or undefined when the session is no longer valid. Every phone change,
  * agent action (adb row), install and links push raises one of them. One small read.
  */
-export async function readChangeVersions(database: DatabaseQueries, session: Session) {
+export async function readChangeVersions(database: DatabaseQueries, session: Viewer) {
+  const viewer = viewerSource(session.id);
   return (await database.execute({
-    sql: `SELECT COALESCE(c.version, 0) AS version, COALESCE(c.install_version, 0) AS install_version FROM sessions s
+    sql: `SELECT COALESCE(c.version, 0) AS version, COALESCE(c.install_version, 0) AS install_version FROM ${viewer.table} s
       JOIN users u ON u.id = s.user_id LEFT JOIN user_changes c ON c.user_id = s.user_id
-      WHERE s.id = ? AND s.user_id = ? AND u.blocked = 0 AND s.expires_at > ?`,
-    args: [session.id, session.userId, new Date().toISOString()],
+      WHERE s.id = ? AND s.user_id = ? AND u.blocked = 0 AND ${viewer.valid}`,
+    args: [viewer.id, session.userId, new Date().toISOString()],
   })).rows[0];
 }
 
 /** The 30 s check of a tab whose stream is closed: one key that changes when anything changes. */
-export async function changeKey(database: DatabaseQueries, session: Session): Promise<string | undefined> {
+export async function changeKey(database: DatabaseQueries, session: Viewer): Promise<string | undefined> {
   const row = await readChangeVersions(database, session);
   return row ? formatChangeKey(row.version, row.install_version) : undefined;
 }

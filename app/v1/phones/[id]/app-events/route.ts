@@ -1,4 +1,5 @@
-import { getSession } from "../../../../../lib/auth/session";
+import { getViewer } from "../../../../../lib/auth/viewer";
+import { viewerSource } from "../../../../../lib/auth/viewer-store.ts";
 import { asyncDb } from "../../../../../lib/data/async-db";
 import { findPhone } from "../../../../../lib/phone/phones";
 import { runnerApps } from "../../../../../lib/phone/phone-runner";
@@ -8,14 +9,15 @@ import { withApiUsage } from "@/lib/diagnostics/api-usage-route";
 
 export const maxDuration = 300;
 async function handleGET(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await getSession();
+  const session = await getViewer();
   if (!session) return new Response(null, { status: 401 });
   const { id } = await context.params;
   const phone = await findPhone(session.userId, id);
   if (!phone) return new Response(null, { status: 404 });
+  const viewer = viewerSource(session.id);
   return eventStream(request, async () => {
-    const valid = (await asyncDb().execute({ sql: `SELECT 1 FROM sessions s JOIN users u ON u.id = s.user_id
-      WHERE s.id = ? AND u.blocked = 0 AND s.expires_at > ?`, args: [session.id, new Date().toISOString()] })).rows.length;
+    const valid = (await asyncDb().execute({ sql: `SELECT 1 FROM ${viewer.table} s JOIN users u ON u.id = s.user_id
+      WHERE s.id = ? AND u.blocked = 0 AND ${viewer.valid}`, args: [viewer.id, new Date().toISOString()] })).rows.length;
     if (!valid) return undefined;
     const current = await findPhone(session.userId, id);
     if (!current || current.state !== "running" || current.android_state !== "ready") return undefined;

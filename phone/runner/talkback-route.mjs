@@ -159,7 +159,10 @@ export function createTalkback({ adb, adbPath, espeakApk, piperApk, screenChange
     // Leave the on script its time; the voice steps get the rest of the budget.
     const left = () => start + ON_BUDGET_MS - ON_SCRIPT_MS - Date.now();
     // Piper first. eSpeak only when Piper is not ready, so most phones never get eSpeak.
-    await Promise.race([ensurePiper(), sleep(PIPER_WAIT_MS)]);
+    // Clear the wait once Piper answers, so a finished install leaves no 12 s timer behind.
+    let piperWait;
+    await Promise.race([ensurePiper(), new Promise(resolve => { piperWait = setTimeout(resolve, PIPER_WAIT_MS); })])
+      .finally(() => clearTimeout(piperWait));
     let engineNote;
     if (piper.state !== "installed") {
       engineNote = await ensureEspeak(left);

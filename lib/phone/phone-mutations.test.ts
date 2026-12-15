@@ -2,9 +2,9 @@ import { RUNNER_VERSION } from "../../phone/runner/contracts.mjs";
 import { pathToFileURL } from "node:url";
 import { createClient } from "../data/async-database.ts";
 import { rm } from "node:fs/promises";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { copyFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDatabase } from "../data/database.ts";
@@ -28,9 +28,19 @@ const space = (name: string, state = "Shutdown"): Codespace => ({ id: 41, name, 
 const TEST_LOCK_WAIT_MS = 200;
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
+/** Real waits for the start and stop watch loops, unref'd so a loop still waiting when a test ends
+    does not keep the file running past --test-timeout. */
+const background = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve, ms).unref(); });
+
+/** Migrate once and copy the file for each fixture: about 30 ms saved per test keeps this file under --test-timeout. */
+const templateDirectory = mkdtempSync(join(tmpdir(), "emuly-m0-template-"));
+const migrated = join(templateDirectory, "template.db");
+openDatabase(migrated).close();
+after(() => rm(templateDirectory, { recursive: true, force: true }));
 
 function fixture(fetcher: typeof fetch) {
   const directory = mkdtempSync(join(tmpdir(), "emuly-m0-"));
+  copyFileSync(migrated, join(directory, "test.db"));
   const database = openDatabase(join(directory, "test.db"));
   const asyncDatabase = createClient({ url: pathToFileURL(join(directory, "test.db")).href });
   for (const id of [1, 2]) database.prepare(`INSERT INTO users
@@ -38,7 +48,7 @@ function fixture(fetcher: typeof fetch) {
     VALUES (?, ?, ?, ?, 'codespace', '2026-11-01', '2026-11-01')`).run(id, id, `fixture-${id}`, Buffer.from("encrypted"));
   let time = Date.parse("2026-11-07T00:00:00.000Z");
   const github = createGitHubClient({ database: asyncDatabase, accessToken: async id => `synthetic-${id}`, fetch: fetcher });
-  const service = createPhoneService({ database: asyncDatabase, github, encrypt: (plain, context) => seal(plain, key, context), clock: () => time,
+  const service = createPhoneService({ sleep: background, database: asyncDatabase, github, encrypt: (plain, context) => seal(plain, key, context), clock: () => time,
     userLockWaitMs: TEST_LOCK_WAIT_MS });
   return {
     asyncDatabase, database, github, service, advance: (ms: number) => { time += ms; },
@@ -149,7 +159,7 @@ test("sync stores the codespace region and keeps it when GitHub omits it", async
     const fake = createGitHubClient({ database: f.asyncDatabase, accessToken: async () => "synthetic-1",
       fetch: async url => String(url).endsWith("/machines") ? Response.json({ machines: [machine] })
         : Response.json({ ...space("github-sync-1", "Provisioning"), id: 7, location: "WestEurope" }) });
-    const service = createPhoneService({ database: f.asyncDatabase, github: fake, encrypt: (plain, context) => seal(plain, key, context), clock: () => Date.now() });
+    const service = createPhoneService({ sleep: background, database: f.asyncDatabase, github: fake, encrypt: (plain, context) => seal(plain, key, context), clock: () => Date.now() });
     const id = await service.create(1, input);
     assert.equal(f.database.prepare("SELECT location FROM phones WHERE id = ?").get(id)?.location, "WestEurope");
     await service.observeCodespace(1, id, { ...space("github-sync-1", "Available"), id: 7 });
@@ -244,7 +254,7 @@ test("interrupted creation survives a restart, blocks replacement, and recovers 
     f.add("phone-bbbb", 2, "pending:phone-bbbb");
     f.database.prepare(`INSERT INTO phone_creations VALUES ('phone-bbbb', 'phone-bbbb', 'unconfirmed', '2026-11-07')`).run();
     f.advance(60_000);
-    const restarted = createPhoneService({ database: f.asyncDatabase, github: f.github, encrypt: (value, context) => seal(value, key, context),
+    const restarted = createPhoneService({ sleep: background, database: f.asyncDatabase, github: f.github, encrypt: (value, context) => seal(value, key, context),
       clock: () => Date.parse("2026-11-07T00:01:00Z") });
     await assert.rejects(restarted.create(1, input), /unconfirmed/);
     assert.equal(posts, 1);
@@ -420,7 +430,7 @@ test("rate limits share an account's mutation budget, isolate accounts, survive 
     await assert.rejects(f.service.start(1, "phone-aaaa"), RateLimitError);
     assert.equal(calls, full);
     await f.service.start(2, "phone-bbbb");
-    const other = createPhoneService({ database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
+    const other = createPhoneService({ sleep: background, database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
       clock: () => Date.parse("2026-11-07T00:00:59.999Z") });
     await assert.rejects(other.start(1, "phone-aaaa"), RateLimitError);
     f.advance(60_000);
@@ -524,7 +534,7 @@ test("the optional operator cap blocks creation before HTTP but never prevents s
   const f = fixture(async () => { calls++; return Response.json(space("generated-phone-aaaa")); });
   try {
     f.add("phone-aaaa");
-    const service = createPhoneService({ database: f.asyncDatabase, github: f.github, encrypt: value => Buffer.from(value),
+    const service = createPhoneService({ sleep: background, database: f.asyncDatabase, github: f.github, encrypt: value => Buffer.from(value),
       maxPhones: 1, clock: () => Date.parse("2026-11-07T00:00:00Z") });
     await assert.rejects(service.create(1, input), /You can have up to 1 phone here/);
     assert.equal(calls, 0);
@@ -681,7 +691,7 @@ for (const [name, setup, minutes, message] of setupDeadlines) test(`a setup that
     return Response.json({ codespaces: [space("generated-phone-cccc", "Available")] });
   });
   const now = Date.parse("2026-11-07T02:00:00Z");
-  const service = createPhoneService({ database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
+  const service = createPhoneService({ sleep: background, database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
     clock: () => now, setup });
   try {
     f.add("phone-cccc");
@@ -699,7 +709,7 @@ test("an Available codespace starts phone setup, checks it until ready, then the
   const f = fixture(async () => Response.json({ codespaces: [space("generated-phone-cccc", "Available")] }));
   const runs: string[] = [];
   let fail = true;
-  const service = createPhoneService({ database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
+  const service = createPhoneService({ sleep: background, database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
     setup: async (_user, name) => { runs.push(name); if (fail) throw new Error("apt failed"); return "ready"; } });
   const state = () => f.database.prepare("SELECT state, state_detail FROM phones WHERE id = 'phone-cccc'").get() as
     { state: string; state_detail: string | null };
@@ -719,7 +729,7 @@ test("an Available codespace starts phone setup, checks it until ready, then the
     f.database.prepare("UPDATE phones SET state_detail = ? WHERE id = 'phone-cccc'").run("Setup needs another attempt. New wording.");
     let now = Date.now();
     let status: "working" | "ready" = "working";
-    const ready = createPhoneService({ database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
+    const ready = createPhoneService({ sleep: background, database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
       clock: () => now, setup: async (_user, name) => { runs.push(name); return status; } });
     await ready.sync(1);
     await flush();
@@ -829,7 +839,7 @@ test("a working setup check re-checks at once and boots without another sync", a
   let checks = 0, boots = 0;
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  const service = createPhoneService({ database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
+  const service = createPhoneService({ sleep: background, database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
     setup: async () => { checks++; if (checks === 1) { entered.resolve(); await release.promise; return "working"; } return "ready"; },
     runner: async () => { boots++; return Response.json({ booted: true }); } });
   try {
@@ -848,7 +858,7 @@ test("setup boots Android once, persists failures until Retry boot, and records 
   const f = fixture(async () => Response.json({ codespaces: [space("generated-phone-aaaa", "Available")] }));
   let boot = Promise.withResolvers<Response>();
   let boots = 0;
-  const service = createPhoneService({ database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
+  const service = createPhoneService({ sleep: background, database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
     setup: async () => "ready", runner: async (_user, _id, path, body) => {
       if (path === "/health") return Response.json({ booted: false });
       assert.equal(path, "/boot");
@@ -895,7 +905,7 @@ test("a boot warms the direct port beside /boot, with this boot's start time, an
   const f = fixture(async () => Response.json({ codespaces: [space("generated-phone-aaaa", "Available")] }));
   const boot = Promise.withResolvers<Response>();
   const warms: { codespace: string; boot: string }[] = [];
-  const service = createPhoneService({ database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
+  const service = createPhoneService({ sleep: background, database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
     setup: async () => "ready", runner: async (_user, _id, path) => {
       if (path === "/health") return Response.json({ booted: false });
       return boot.promise;
@@ -919,7 +929,7 @@ test("a boot warms the direct port beside /boot, with this boot's start time, an
 test("a broken /boot call still records ready when /health shows Android booted", async () => {
   const f = fixture(async () => Response.json({ codespaces: [space("generated-phone-aaaa", "Available")] }));
   const paths: string[] = [];
-  const service = createPhoneService({ database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
+  const service = createPhoneService({ sleep: background, database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
     setup: async () => "ready", runner: async (_user, _id, path) => {
       paths.push(path);
       if (path === "/boot") throw new Error("Phone connection failed (/boot). Try again.");
@@ -940,7 +950,7 @@ test("a broken /boot call still records ready when /health shows Android booted"
 
 test("a broken /boot call logs only the error kind, never the runner's text", async () => {
   const f = fixture(async () => Response.json({ codespaces: [space("generated-phone-aaaa", "Available")] }));
-  const service = createPhoneService({ database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
+  const service = createPhoneService({ sleep: background, database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
     setup: async () => "ready", runner: async (_user, _id, path) => path === "/boot"
       ? new Response("runner said secret-ghu_token at 10.0.0.5") : Response.json({ booted: true }) });
   const logged: string[] = [];
@@ -959,7 +969,7 @@ test("a broken /boot call logs only the error kind, never the runner's text", as
 test("a broken /boot call keeps booting while the runner answers, so the next sync joins the boot", async () => {
   const f = fixture(async () => Response.json({ codespaces: [space("generated-phone-aaaa", "Available")] }));
   let boots = 0;
-  const service = createPhoneService({ database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
+  const service = createPhoneService({ sleep: background, database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
     setup: async () => "ready", runner: async (_user, _id, path) => {
       if (path === "/boot") { boots++; throw new Error("Phone connection failed (/boot). Try again."); }
       return Response.json({ booted: false });
@@ -984,7 +994,7 @@ test("a joining retry warms the port again with its own start time, which is wha
   const f = fixture(async () => Response.json({ codespaces: [space("generated-phone-aaaa", "Available")] }));
   let boots = 0;
   const warms: { codespace: string; boot: string }[] = [];
-  const service = createPhoneService({ database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
+  const service = createPhoneService({ sleep: background, database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
     setup: async () => "ready", runner: async (_user, _id, path) => {
       if (path === "/boot") { boots++; throw new Error("Phone connection failed (/boot). Try again."); }
       return Response.json({ booted: false });
@@ -1017,7 +1027,7 @@ test("a runner that autostart.sh started skips setup over SSH and goes straight 
   let sshSetups = 0;
   const paths: string[] = [];
   const setup = Object.assign(async () => { sshSetups++; return "ready" as const; }, { quickCheck: async () => true });
-  const service = createPhoneService({ database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
+  const service = createPhoneService({ sleep: background, database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
     setup, runner: async (_user, _id, path) => { paths.push(path); return Response.json({ booted: true }); } });
   const phone = () => f.database.prepare("SELECT state, android_state FROM phones WHERE id = 'phone-aaaa'").get()!;
   try {
@@ -1043,7 +1053,7 @@ test("Stop waits for the runner before stopping GitHub and ignores a late boot c
   const boot = Promise.withResolvers<Response>();
   const stop = Promise.withResolvers<Response>();
   const enteredStop = Promise.withResolvers<void>();
-  const service = createPhoneService({ database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
+  const service = createPhoneService({ sleep: background, database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
     runner: async (_user, _id, path) => {
       if (path === "/boot") return boot.promise;
       enteredStop.resolve();
@@ -1076,7 +1086,7 @@ test("Stop asks the runner again while its answer is pending, then stops GitHub"
   });
   const answers = [{ stopped: false, pending: true }, { stopped: true }];
   let calls = 0;
-  const service = createPhoneService({ database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
+  const service = createPhoneService({ sleep: background, database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
     runner: async () => Response.json(answers[calls++]) });
   try {
     f.add("phone-aaaa");
@@ -1094,7 +1104,7 @@ test("a dead runner still stops the codespace, and a GitHub stop failure leaves 
     if (init?.method === "POST") { githubStops++; throw new GitHubError("synthetic GitHub stop refusal", 503); }
     return Response.json(space("generated-phone-aaaa", "Available"));
   });
-  const service = createPhoneService({ database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
+  const service = createPhoneService({ sleep: background, database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
     runner: async () => {
       if (runnerFails) throw new Error("synthetic transport failure");
       return Response.json({ stopped: true });
@@ -1204,7 +1214,7 @@ test("the per-phone lease lets only one server instance change a phone, and an e
     return Response.json(space("generated-phone-aaaa"));
   });
   // A second instance: its own service object on the same database, with no shared memory.
-  const other = createPhoneService({ database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
+  const other = createPhoneService({ sleep: background, database: f.asyncDatabase, github: f.github, encrypt: (plain, context) => seal(plain, key, context),
     clock: () => Date.parse("2026-11-07T00:00:00.000Z"), userLockWaitMs: TEST_LOCK_WAIT_MS });
   try {
     f.add("phone-aaaa");

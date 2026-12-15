@@ -41,7 +41,7 @@ export function createDirectServer({ ws, keyFile, port = /** @type {number} */ (
   const allowChunk = createRateLimiter({ max: chunksPerMinute, windowMs: 60_000 });
   const sockets = new ws.WebSocketServer({ noServer: true, maxPayload: 16_384, perMessageDeflate: false });
   const clients = new Map(); // client -> payload
-  const revoked = { all: 0, users: new Map() };
+  const revoked = { all: 0, users: new Map(), viewers: new Map() };
   let key, codespace, server, poll, stopped = false;
 
   const notFound = (_req, res) => { res.writeHead(404, { "content-type": "text/plain", "cache-control": "no-store" }); res.end("not found"); };
@@ -53,7 +53,8 @@ export function createDirectServer({ ws, keyFile, port = /** @type {number} */ (
 
   function isRevoked(payload, ttl = TICKET_TTL_MS) {
     const issued = payload.exp - ttl;
-    return issued <= revoked.all || issued <= (revoked.users.get(payload.userId) ?? 0);
+    return issued <= revoked.all || issued <= (revoked.users.get(payload.userId) ?? 0)
+      || issued <= (revoked.viewers.get(payload.sessionId) ?? 0);
   }
 
   /**
@@ -200,13 +201,17 @@ export function createDirectServer({ ws, keyFile, port = /** @type {number} */ (
       poll.unref();
     },
     stop() { stopped = true; clearInterval(poll); close(); },
-    /** Closes direct sockets and refuses older tickets. No userId means every user. */
-    revoke(userId, now = Date.now()) {
+    /**
+     * Closes direct sockets and refuses older tickets. No userId means every user. `viewer` (a ticket's
+     * sessionId) limits it to one signed-in browser, so an agent's sign-out leaves the user's own view open.
+     */
+    revoke(userId, { viewer = /** @type {string | undefined} */ (undefined), now = Date.now() } = {}) {
       if (userId === undefined) revoked.all = now;
+      else if (viewer !== undefined) revoked.viewers.set(viewer, now);
       else revoked.users.set(userId, now);
       let closed = 0;
       for (const [client, payload] of clients) {
-        if (userId === undefined || payload.userId === userId) { client.close(4001, "revoked"); setTimeout(() => client.terminate(), 500).unref(); closed++; }
+        if (userId === undefined || (payload.userId === userId && (viewer === undefined || payload.sessionId === viewer))) { client.close(4001, "revoked"); setTimeout(() => client.terminate(), 500).unref(); closed++; }
       }
       return closed;
     },

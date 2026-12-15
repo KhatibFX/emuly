@@ -36,9 +36,11 @@ test("callerOf tells the CLI, PowerShell, curl, the skill and the browser apart"
 test("unauthorized gets a reason and the device sign-in, the same for any bad key", () => {
   const missing = addAgentHelp({ error: "unauthorized" }, ctx(401, "/v1/phones", { "user-agent": "curl/8" }));
   assert.equal(missing.reason, "missing_credentials");
+  assert.match(String(missing.message), /device sign-in\. Sign-in details: \/llms\.txt\.$/);
   const bad = addAgentHelp({ error: "unauthorized" }, ctx(401, "/v1/phones", curl));
   assert.equal(bad.reason, "invalid_credentials");
   assert.equal(bad.needs_user, true);
+  assert.match(String(bad.message), /device sign-in\. Sign-in details: \/llms\.txt\.$/);
   assertRoute(bad.fix as never);
 });
 

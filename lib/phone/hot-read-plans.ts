@@ -39,7 +39,7 @@ export async function hotReadPlanFaults(database: Client, target: PlanTarget): P
 
 /** The stream ticks of a phone page, one install push and one links push, as in production. */
 async function runHotReads(database: Client, { sessionId, userId, phoneId, codespace }: PlanTarget) {
-  const read = dashboardEventReader(database, { id: sessionId, userId, expiresAt: "9999-01-01T00:00:00.000Z" },
+  const read = dashboardEventReader(database, { id: sessionId, userId },
     { phoneId, readDisplay: async () => null });
   await read(); // The first read seeds the cursors.
   await database.execute({ sql: "INSERT INTO events (user_id, phone_id, ts, kind, message) VALUES (?, ?, ?, 'adb', 'adb shell')",
