@@ -54,6 +54,8 @@ function Pending({ userCode }: { userCode: string }) {
     <p className={s.sub}>Your sign-in code is <strong data-user-code={userCode}>{userCode}</strong>. Ask your user to
       open <strong>{link}</strong> and approve this code. It lasts 10 minutes. This page signs in by itself once
       they approve.</p>
+    {/* Agents tend to pass on only the code, and the user then has to ask for the link. */}
+    <p className={s.sub}>Send your user the full link above, with the code in it, not just the code.</p>
     <Scope />
   </WaitForApproval>;
 }

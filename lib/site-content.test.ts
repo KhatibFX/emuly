@@ -6,7 +6,7 @@ test("llms.txt explains the device sign-in before the doc links, for agents sent
   const text = llmsTxt("https://emuly.test/", "https://emuly.test/skill", []);
   const docs = text.indexOf("## Docs");
   for (const part of ["`POST https://emuly.test/v1/agent/device`", "`POST https://emuly.test/v1/agent/device/token`",
-    "`Authorization: Bearer <key>`", "https://emuly.test/device/start"]) {
+    "`Authorization: Bearer <key>`", "https://emuly.test/device/start", "full `verification_uri_complete` link"]) {
     const at = text.indexOf(part);
     assert.ok(at > 0 && at < docs, `${part} comes before ## Docs`);
   }

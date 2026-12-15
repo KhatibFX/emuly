@@ -20,6 +20,8 @@ async function handlePOST(request: Request) {
       verification_uri_complete: `${env.baseUrl}/link?code=${encodeURIComponent(userCode)}`,
       expires_in: expiresIn,
       interval,
+      // An extra field is allowed by RFC 8628. Agents tend to pass on only the code.
+      message: "Send your user the full verification_uri_complete link, with the code in it, not just the code.",
     });
   } catch (error) {
     if (error instanceof AgentDeviceLimitError) {
