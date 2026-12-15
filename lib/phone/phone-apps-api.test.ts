@@ -242,6 +242,34 @@ const create = (totalBytes: number, query = "") => new Request(`https://emuly.te
 const chunk = (size: number) => new Request(`https://emuly.test/v1/phones/one/app-installs/${OP}/content`, { method: "PUT",
   headers: { "content-type": "application/octet-stream", "x-upload-offset": "0", "x-chunk-sha256": "0".repeat(64), "content-length": String(size) }, body: new Uint8Array(size) });
 
+test("an uppercase UUID key (uuidgen on macOS) reaches the runner in lowercase", async () => {
+  const keys: unknown[] = [];
+  const api = createPhoneAppsApi({ user: async () => ({ id: 71 }), phone: () => ({ state: "running", android_state: "ready" }),
+    runner: async (_user, _id, _path, options) => { keys.push(options.json?.key); return Response.json({ error: "x", errorCode: "operation_active" }, { status: 409 }); } });
+  const key = "6F1C2D1E-8A7B-4C4D-9E2F-0A1B2C3D4E5F";
+  await api(request("POST", JSON.stringify({ source: "url", key, url: "https://example.com/app.apk" })), "one", ["app-installs"]);
+  await api(request("POST", JSON.stringify({ key, url: "https://example.com/a.json", dest: "/sdcard/Download/a.json" })), "one", ["file-fetches"]);
+  assert.deepEqual(keys, [key.toLowerCase(), key.toLowerCase()]);
+});
+
+test("invalid_input holds an example body for the same source, and the route accepts that example", async () => {
+  let reached = 0;
+  const api = createPhoneAppsApi({ user: async () => ({ id: 72 }), phone: () => ({ state: "running", android_state: "ready" }),
+    runner: async () => { reached++; return Response.json({ error: "x", errorCode: "operation_active" }, { status: 409 }); } });
+  const cases: [string[], string, string | undefined][] = [
+    [["app-installs"], JSON.stringify({ source: "upload", key: "no" }), "upload"], [["app-installs"], "{}", "url"], [["app-installs"], "not json", "url"],
+    [["file-fetches"], "{}", undefined], [["apps", "open"], "{}", undefined]];
+  for (const [route, body, source] of cases) {
+    const refused = await api(request("POST", body), "one", route);
+    assert.equal(refused.status, 400);
+    const { error, example } = await refused.json();
+    assert.equal(error, "invalid_input"); assert.equal(example.source, source);
+    const before = reached;
+    await api(request("POST", JSON.stringify(example)), "one", route);
+    assert.equal(reached, before + 1, `${route.join("/")}: the example works`);
+  }
+});
+
 test("relay chunks under the daily limit pass and are counted", async () => {
   const { api, added } = relayApi({ left: 10 * MB });
   const response = await api(chunk(MB), "one", ["app-installs", OP, "content"]);

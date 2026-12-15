@@ -1,5 +1,6 @@
 import { apiError, InputError, inputReply, NO_STORE, type InputDetail } from "../http.ts";
 import "server-only";
+import { randomUUID } from "node:crypto";
 import { phoneNotReady } from "./phone-not-ready.ts";
 import { unknownRouteBody } from "../v1-routes.ts";
 import { crossOrigin } from "../auth/origin.ts";
@@ -21,6 +22,25 @@ const CODES: Record<number, string> = { 401: "unauthorized", 403: "forbidden", 4
   413: "upload_too_large", 415: "invalid_input", 429: "rate_limited" };
 function bad(status: number, message: string, extra?: InputDetail): never {
   throw new InputError(status, message, extra, CODES[status] ?? "invalid_input");
+}
+
+/**
+ * The `key` of an install or file fetch, in lowercase. `uuidgen` on macOS prints uppercase. The runner takes
+ * only lowercase and compares keys as text, so one form here keeps old runners working and retries matched.
+ */
+function uuidKey(value: unknown): string {
+  const key = typeof value === "string" ? value.toLowerCase() : "";
+  if (!/^[0-9a-f-]{36}$/.test(key)) bad(400, "key must be a UUID.", { field: "key" });
+  return key;
+}
+
+/** A body that works for one POST route. The key is new each time, so a copied example never meets an old job. */
+function exampleBody(route: string, source: unknown): Record<string, unknown> | undefined {
+  if (route === "apps/open") return { packageId: "com.example.app" };
+  if (route === "file-fetches") return { key: randomUUID(), url: "https://example.com/data.json", dest: "/sdcard/Download/data.json" };
+  if (route !== "app-installs") return undefined;
+  return source === "upload" ? { source: "upload", key: randomUUID(), filename: "app.apk", totalBytes: 12345678 }
+    : { source: "url", key: randomUUID(), url: "https://example.com/app.apk" };
 }
 
 async function readBounded(request: Request, limit: number) {
@@ -50,7 +70,7 @@ async function readBounded(request: Request, limit: number) {
 function fileFetchInput(input: unknown): Record<string, unknown> & { host: string } {
   if (!input || typeof input !== "object" || Array.isArray(input)) bad(400, "Send JSON {key, url, dest}.");
   const value = input as Record<string, unknown>;
-  if (typeof value.key !== "string" || !/^[0-9a-f-]{36}$/.test(value.key)) bad(400, "key must be a UUID.", { field: "key" });
+  const key = uuidKey(value.key);
   if (typeof value.url !== "string" || value.url.length > 4096) bad(400, "Enter a direct HTTPS download URL.", { field: "url" });
   let url: URL;
   try { url = new URL(value.url); } catch { bad(400, "Enter a direct HTTPS download URL.", { field: "url" }); }
@@ -61,7 +81,7 @@ function fileFetchInput(input: unknown): Record<string, unknown> & { host: strin
   if (value.sha256 !== undefined && (typeof value.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(value.sha256))) bad(400, "sha256 must be 64 lowercase hex characters.", { field: "sha256" });
   if (value.overwrite !== undefined && typeof value.overwrite !== "boolean") bad(400, "overwrite must be true or false.", { field: "overwrite" });
   // Only these fields reach the runner. The caller logs `host` and does not send it.
-  return { key: value.key, url: value.url, dest: value.dest, ...(value.sha256 ? { sha256: value.sha256 } : {}),
+  return { key, url: value.url, dest: value.dest, ...(value.sha256 ? { sha256: value.sha256 } : {}),
     ...(value.overwrite !== undefined ? { overwrite: value.overwrite } : {}), host: url.hostname };
 }
 
@@ -100,6 +120,8 @@ export function createPhoneAppsApi({ user, phone, runner, upgrade, sharedAdmissi
   return async (request: Request, id: string, parts: string[]) => {
     let transfer = false;
     let fetchHost = "";
+    /** The install source the caller sent, so the example in an input error fits it. */
+    let source: unknown;
     /** The account admission this request took, so a failed request can give it back. */
     let claimed: { userId: number; key: string } | null = null;
     try {
@@ -166,13 +188,14 @@ export function createPhoneAppsApi({ user, phone, runner, upgrade, sharedAdmissi
         try { input = JSON.parse((await readBounded(request, 8192)).toString("utf8")); }
         catch (error) { if (error instanceof InputError) throw error; bad(400, "Invalid JSON."); }
         if (!input || typeof input !== "object" || Array.isArray(input)) bad(400, "Invalid request.");
+        source = input.source;
         if (route === "apps/open") {
           if (typeof input.packageId !== "string" || !/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/.test(input.packageId) || input.packageId.length > 255) bad(400, "packageId must be an Android package name such as com.example.app.", { field: "packageId" });
           for (const field of ["restart", "clear_data"]) if (field in input && typeof input[field] !== "boolean") bad(400, `${field} must be true or false.`, { field });
           options.json = { packageId: input.packageId, ...(input.restart ? { restart: true } : {}), ...(input.clear_data ? { clear_data: true } : {}) };
         } else {
           if (!["url", "upload"].includes(input.source)) bad(400, "source must be url or upload.", { field: "source", allowed: ["url", "upload"] });
-          if (typeof input.key !== "string" || !/^[0-9a-f-]{36}$/.test(input.key)) bad(400, "key must be a UUID.", { field: "key" });
+          input.key = uuidKey(input.key);
           if (input.source === "upload" && (!Number.isSafeInteger(input.totalBytes) || input.totalBytes < 1 || input.totalBytes > APK_MAX_BYTES)) {
             bad(400, "totalBytes must be the APK size in bytes, up to 1 GiB.", { field: "totalBytes" });
           }
@@ -281,7 +304,10 @@ export function createPhoneAppsApi({ user, phone, runner, upgrade, sharedAdmissi
       // every retry on this account until the lease expired.
       if (claimed) try { await sharedAdmission?.release(claimed.userId, id, claimed.key); } catch {}
       if (error instanceof PhoneResponseError) return apiError("invalid_response", error.message, 502, headers);
-      if (error instanceof InputError) return inputReply(error, headers);
+      if (error instanceof InputError) {
+        const example = error.code === "invalid_input" && request.method === "POST" ? exampleBody(parts.join("/"), source) : undefined;
+        return inputReply(example ? new InputError(error.status, error.message, { ...error.extra, example }, error.code) : error, headers);
+      }
       return apiError("connection_unavailable", "Phone connection unavailable. Refresh status before retrying.", 502, headers);
     } finally { if (transfer) global.__appTransfers = Math.max(0, (global.__appTransfers ?? 1) - 1); }
   };

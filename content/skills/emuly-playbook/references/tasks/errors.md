@@ -140,7 +140,8 @@ The sign-in grant is not valid any more. Start the sign-in again with `POST /v1/
 ## invalid_input
 Your request is wrong. `field` names the bad key (or `header` the bad header, or `path` a path with
 bad percent-encoding). `allowed` lists the values or gives `{min, max}`. A body key that the route
-does not take is also `invalid_input`, and then `allowed` lists the keys that it takes. Fix the
+does not take is also `invalid_input`, and then `allowed` lists the keys that it takes. `example`
+(app installs, file fetches and app open) is a body that works: put your own values in it. Fix the
 request. Do not send it again unchanged.
 
 ## invalid_package
