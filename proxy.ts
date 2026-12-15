@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { cookieName, SIGNED_IN_HINT, hintCookieOptions } from "./lib/auth/auth-cookies";
 import { SESSION_MAX_AGE } from "./lib/auth/session-store.ts";
 import { sessionCookieShape } from "./lib/auth/session-store.ts";
+import { agentCookieShape } from "./lib/auth/browser-agent.ts";
 import { env } from "./lib/env";
 import { SELF_HOST } from "./lib/selfhost";
 import { v1Refusal } from "./lib/v1-routes.ts";
@@ -20,7 +21,8 @@ export async function proxy(request: NextRequest) {
     return response;
   }
   const value = request.cookies.get(cookieName("session"))?.value;
-  if (!sessionCookieShape(value)) {
+  // A browser signed in at /device/start has an agent cookie instead. requireUser checks it.
+  if (!sessionCookieShape(value) && !agentCookieShape(request.cookies.get(cookieName("agent"))?.value)) {
     const login = new URL("/login", env.baseUrl);
     login.searchParams.set("next", `${request.nextUrl.pathname}${request.nextUrl.search}`);
     const response = NextResponse.redirect(login);

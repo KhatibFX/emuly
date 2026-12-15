@@ -2,7 +2,8 @@ import { KeyboardTools } from "@/components/shell/keyboard-tools";
 import { HeroPhone } from "@/components/marketing/hero-phone";
 import { Topbar } from "@/components/shell/topbar";
 import { Suspense } from "react";
-import { cookies } from "next/headers";
+import Link from "next/link";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { cookieName } from "../../lib/auth/auth-cookies";
 import { lastLogin } from "../../lib/auth/last-login";
@@ -12,6 +13,7 @@ import { PasskeyLogin } from "@/components/auth/passkey-login";
 import { passkeyRelyingParty } from "../../lib/auth/passkeys.ts";
 import { env } from "../../lib/env";
 import { SELF_HOST } from "../../lib/selfhost";
+import { verifiedSignatureAgent } from "../../lib/auth/web-bot-auth.ts";
 import s from "../../components/console.module.css";
 
 type Props = { searchParams: Promise<{ error?: string | string[]; next?: string | string[]; passkeyDemo?: string }> };
@@ -31,6 +33,10 @@ async function LoginContent({ searchParams }: Props) {
   // Show the passkey link only where this browser signed in with, or saved, an Emuly passkey before.
   const hasPasskey = passkeyRelyingParty(env.baseUrl, SELF_HOST) !== null 
     && (process.env.NODE_ENV === "development" && passkeyDemo ? passkeyDemo === "on" : Boolean(store.get(cookieName("passkey_device"))?.value));
+  // Agents that sign their requests (Web Bot Auth) also see a link to the code sign-in. Humans never do.
+  // It costs nothing for a request without signature headers.
+  const head = await headers();
+  const signedAgent = !SELF_HOST && await verifiedSignatureAgent({ method: "GET", authority: head.get("host") ?? "", path: "/login", headers: head });
   const start = (extra?: string) => {
     const query = new URLSearchParams(extra ? { [extra]: "1" } : {});
     if (destination) query.set("next", destination);
@@ -43,7 +49,7 @@ async function LoginContent({ searchParams }: Props) {
       <section className={s.loginText}>
         <h1 className={s.loginH}>Sign in</h1>
         {/* Hidden on screen. Plain documentation for agents and screen readers, in the same style as the button label. */}
-        <p className={s.srOnly}>Sign-in options: GitHub, or device sign-in for scripts and AI agents (POST /v1/agent/device, documented in /agent.md and listed in /llms.txt).</p>
+        <p className={s.srOnly}>Sign-in options: GitHub, or device sign-in for scripts and AI agents (POST /v1/agent/device, documented in /agent.md and listed in /llms.txt). Agents that can only use a browser can get a sign-in code at /device/start.</p>
         <p className={s.loginSub}>Your phones run in your own GitHub account.</p>
         {/* Intended: a browser with a passkey hides "Last signed in" and its "Not you?" link, to keep the
             page short. Its passkey already picks the account. Do not bring the line back as a bug fix. */}
@@ -62,6 +68,7 @@ async function LoginContent({ searchParams }: Props) {
             Continue with GitHub
           </a>
           {hasPasskey && <PasskeyLogin next={destination} />}
+          {signedAgent && <Link className={s.link} href="/device/start" prefetch={false}>Sign in with a code</Link>}
         </div>
         {error && <p className={s.loginError} role="alert">
           {error === "scope"

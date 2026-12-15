@@ -1,7 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import { redirect } from "next/navigation";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { connection } from "next/server";
 import { getSession } from "./session";
 import { bearerValue } from "./agent.ts";
@@ -10,6 +10,8 @@ import { agentUser } from "./agent-user.ts";
 import { SELF_HOST, selfHostUser } from "../selfhost.ts";
 import { asyncDb } from "../data/async-db.ts";
 import { clientVersions } from "../client-outdated.ts";
+import { cookieName } from "./auth-cookies";
+import { browserAgentKey } from "./browser-agent.ts";
 
 // One GitHub account per user; see lib/github/github.ts for the Terms and billing rationale.
 export const getUser = cache(async () => {
@@ -26,7 +28,12 @@ export const getUser = cache(async () => {
   if (bearerValue(authorization)) return agentUser(authorization, clientVersions(head));
   // Self-host has no cookie: the single identity comes from gh, and the first call upserts it.
   if (SELF_HOST) return selfHostUser(await asyncDb());
-  return resolveUser({ authorization, session: await getSession() });
+  const user = await resolveUser({ authorization, session: await getSession() });
+  if (user) return user;
+  // A browser signed in at /device/start holds an agent key in a cookie. It acts as that agent key,
+  // with the agent limits, and only on same-origin requests (see browser-agent.ts).
+  const key = browserAgentKey((await cookies()).get(cookieName("agent"))?.value, head);
+  return key ? agentUser(`Bearer ${key}`, clientVersions(head)) : null;
 });
 
 export const requireUser = cache(async () => {

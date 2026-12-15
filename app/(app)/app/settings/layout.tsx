@@ -15,6 +15,18 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
 }
 async function SettingsShell({ children }: { children: React.ReactNode }) {
   const user = await requireUser();
+  // A browser signed in with a code (/device/start) has the agent limits: no settings, which also hold
+  // keys and webhook secrets. The user opens Settings in their own browser.
+  if (user.authKind === "agent") return <>
+    <Topbar nav={[{ label: "Phones" }, { label: "Settings", on: true }]}>
+      <Avatar initials={user.initials} login={user.login} avatarUrl={user.avatarUrl} />
+    </Topbar>
+    <main className={s.pagewrap} id="main-content" tabIndex={-1}>
+      <div className={s.pagehead}><h1>Settings</h1></div>
+      <p>This browser is signed in with a code for an agent. Settings open only in your own browser,
+        signed in with GitHub.</p>
+    </main>
+  </>;
   const database = asyncDb();
   const [settings, billing, phones] = await Promise.all([
     userSettings(database, user.id),
