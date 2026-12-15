@@ -59,6 +59,15 @@ test("errors and action responses validate their fields without rejecting new er
   assert.throws(() => parseRunnerUpdate({ status: "unknown" }), PhoneResponseError);
 });
 
+test("operation_active keeps the known fields of the active install; a bad or missing one still gives the error", () => {
+  const error = { error: "Another installation is active.", errorCode: "operation_active" };
+  const plain = { error: "operation_active", message: "Another installation is active." };
+  assert.deepEqual(parsePhoneError({ ...error, active: { ...operation, bytesReceived: 4, sha256: "x", private: "detail" } }),
+    { ...plain, active: { ...operation, bytesReceived: 4 } });
+  for (const active of [undefined, null, {}, { ...operation, id: "../../x" }]) assert.deepEqual(parsePhoneError({ ...error, active }), plain);
+  assert.deepEqual(parsePhoneError({ error: "x", errorCode: "not_found", active: operation }), { error: "not_found", message: "x" });
+});
+
 test("stream tickets require a bounded token and allow absent diagnostics", () => {
   for (const value of [{ ticket: "synthetic-token" }, { ticket: "synthetic-token", attemptId: "attempt" }]) {
     assert.deepEqual(parseStreamTicket(value), value);

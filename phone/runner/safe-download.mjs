@@ -51,13 +51,14 @@ async function responseFor(url, signal, accept, userAgent, lookup) {
 /**
  * Streams one public HTTPS URL into `write`. Each redirect gets fresh DNS validation and a
  * socket pinned to the checked address. `messages` lets a caller name its own file kind.
+ * `onResponse` sees the final answer (after redirects) before any other check on it, and may throw to refuse it.
  * Returns the final URL and the response content type.
  * @param {string} input
  * @param {{ signal: AbortSignal, maxBytes: number, write: (bytes: Buffer, total: number | null) => Promise<void>,
- *   accept?: string, userAgent?: string, lookup?: any,
+ *   onResponse?: (info: { status: number, contentType: string, encoded: boolean }) => void, accept?: string, userAgent?: string, lookup?: any,
  *   messages?: { tooLarge?: string, encoded?: string, status?: (status: number) => string } }} options
  */
-export async function safeDownload(input, { signal, maxBytes, write, accept = "*/*", userAgent, lookup = dnsLookup,
+export async function safeDownload(input, { signal, maxBytes, write, onResponse, accept = "*/*", userAgent, lookup = dnsLookup,
   messages = {} }) {
   const tooLarge = messages.tooLarge ?? `The file must be ${Math.floor(maxBytes / (1024 * 1024))} MiB or smaller.`;
   let url = httpsUrl(input);
@@ -72,13 +73,16 @@ export async function safeDownload(input, { signal, maxBytes, write, accept = "*
       url = httpsUrl(new URL(location, url).href);
       continue;
     }
+    const contentType = String(response.headers["content-type"] ?? "").slice(0, 200);
+    const encoded = Boolean(response.headers["content-encoding"]) && response.headers["content-encoding"] !== "identity";
+    try { onResponse?.({ status, contentType, encoded }); } catch (error) { response.destroy(); throw error; }
     if (status !== 200) {
       response.destroy();
       fail(502, "download_failed", messages.status?.(status) ?? `The download server answered HTTP ${status}. Check the link.`);
     }
     const length = Number(response.headers["content-length"]);
     if (length > maxBytes) { response.destroy(); fail(413, "too_large", tooLarge); }
-    if (response.headers["content-encoding"] && response.headers["content-encoding"] !== "identity") {
+    if (encoded) {
       response.destroy(); fail(400, "encoded_download", messages.encoded ?? "Use a direct, uncompressed download.");
     }
     let received = 0;
@@ -87,7 +91,7 @@ export async function safeDownload(input, { signal, maxBytes, write, accept = "*
       if (received > maxBytes) { response.destroy(); fail(413, "too_large", tooLarge); }
       await write(chunk, Number.isSafeInteger(length) && length > 0 ? length : null);
     }
-    return { url: url.href, bytes: received, contentType: String(response.headers["content-type"] ?? "").slice(0, 200) };
+    return { url: url.href, bytes: received, contentType };
   }
   fail(400, "redirect_limit", "The download has too many redirects.");
 }

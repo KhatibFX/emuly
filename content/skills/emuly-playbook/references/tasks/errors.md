@@ -117,7 +117,7 @@ The image is larger than 8 MB. Use smaller values (`fps`, `count`, `scale`).
 The upload is not complete, or the file has the wrong size. Read the installation, send the missing chunks, or start the install again.
 
 ## install_failed
-Android did not install the APK. Check the file. Read `message`, and tell the user if you cannot fix it.
+Android did not install the APK. Check the file. Each new install needs a new `key`: the old one gives back the old job. Read `message`, and tell the user if you cannot fix it.
 
 ## installing
 The install has started and cannot be cancelled. Wait for it to finish.
@@ -140,7 +140,8 @@ The sign-in grant is not valid any more. Start the sign-in again with `POST /v1/
 ## invalid_input
 Your request is wrong. `field` names the bad key (or `header` the bad header, or `path` a path with
 bad percent-encoding). `allowed` lists the values or gives `{min, max}`. A body key that the route
-does not take is also `invalid_input`, and then `allowed` lists the keys that it takes. Fix the
+does not take is also `invalid_input`, and then `allowed` lists the keys that it takes. `example`
+(app installs, file fetches and app open) is a body that works: put your own values in it. Fix the
 request. Do not send it again unchanged.
 
 ## invalid_package
@@ -198,6 +199,8 @@ ready, and run a current setup. Do not retry the same call unchanged.
 
 ## not_found
 No such phone (or webhook, or request) on this account. List with `GET /v1/phones` and use a real id.
+For "Installation not found.", list the installs (`fix`). A phone restart or a runner update clears finished
+installs, and each one is cleared after 24 hours. Check the apps before you install again: the app may be there.
 
 ## not_installed
 The app is not on the phone. List apps (`fix`) and use a real `packageId`, or install the app first.
@@ -210,6 +213,10 @@ The chunk offset is not the next byte. Read the installation (`fix`) and send fr
 
 ## operation_active
 Another install or file fetch runs on this phone. Read it (`fix`), then wait for it or cancel it.
+For an install, `active` has its `id`, `filename`, `stage`, `bytesReceived` and `totalBytes`. If `fix` has
+`repeat_until`, repeat it until `stage` is one of those values, then send your request again. An upload (`uploading`)
+waits for its chunks: send the rest, call `complete` if `bytesReceived` equals `totalBytes`, or cancel it. `cancel` is the call that stops it.
+Use `cancel` only if you started that install or the user agrees. An older phone runner sends no `active`.
 
 ## output_too_large
 The adb output is too big to send back (`ran: true`, so it ran). Write it to a file on the phone, then
@@ -242,6 +249,9 @@ The file copy to the phone has started and cannot be cancelled. Wait for it to f
 ## rate_limited
 Too many requests. Wait `retry_after` seconds. To wait for a phone, use
 `GET /v1/phones/<id>?wait_for=ready` instead of starting it again.
+For "Two installations are already active", two other phones on the account have an active install. List the
+phones (`fix`) and read `GET /v1/phones/<id>/app-installs` on each other running phone. Wait for one to end, or
+cancel one only if you started it or the user agrees. Then send the install again.
 
 ## recording_busy
 A recording runs. Read it (`fix`). Stop it only if you started it. Do not stop the user's recording.
@@ -273,7 +283,8 @@ This is a split APK set. Use a standalone or universal APK.
 The upload area is full. Wait for other uploads to finish, or cancel old ones.
 
 ## storage_full
-The phone has no free storage. Ask the user before you delete apps or files. Then read `GET /v1/phones/:id`. If it has `storage.state` `"old"`, the phone uses an older, larger codespace image: tell the user, and offer to make a new phone. Ask before you delete the old one.
+The phone has no free storage. If `message` says "free disk space", the codespace disk is too low and uninstalling apps
+does not help. An install from a link needs 2 GB free and an upload 1 GB plus the APK size, so upload the APK first. Ask the user before you delete apps or files. Then read `GET /v1/phones/:id`. If it has `storage.state` `"old"`, the phone uses an older, larger codespace image: tell the user, and offer to make a new phone. Ask before you delete the old one.
 
 ## talkback_failed
 A TalkBack step failed on the phone. Send the same step again. If it fails twice, send `{"action":"off"}`, then `{"action":"on"}`.
@@ -337,3 +348,8 @@ Android did not confirm the installed version. List apps, then install again if 
 
 ## version_downgrade
 The APK is older than the installed app. Send `allowDowngrade: true` to keep the data, or use a newer APK.
+
+## web_page
+The install link returned a web page, such as a store page, not an APK. Do not send the same link again.
+Download the APK file, then upload it: `node emuly.mjs install <phone> app.apk`. Or send the direct HTTPS link of the
+APK file. A direct link that is expired or needs a login can give this error too: get a new link.

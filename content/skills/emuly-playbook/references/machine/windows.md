@@ -189,7 +189,7 @@ For a local file, create an `upload` operation, then send 4 MiB chunks with
 `content-type: application/octet-stream`, `x-upload-offset` and `x-chunk-sha256`
 (lowercase SHA-256 of that chunk). Finish with
 `POST /v1/phones/<id>/app-installs/<operation-id>/complete`, then poll the operation
-until its `stage` is `succeeded`, `failed`, `cancelled` or `interrupted`.
+until its `stage` is `succeeded`, `failed`, `cancelled`, `expired` or `interrupted`.
 
 ~~~bash
 file="/c/Users/me/app.apk"

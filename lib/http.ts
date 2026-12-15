@@ -27,12 +27,12 @@ export function errorResponse(error: unknown, login: string | null | undefined, 
   return apiError("request_failed", fallback, 502);
 }
 
-/** `field` is the key the caller sent (never its value). `allowed` is a fixed list from our code. */
-export type InputDetail = { field?: string; header?: string; allowed?: unknown };
+/** `field` is the key the caller sent (never its value). `allowed` is a fixed list from our code. `example` is a body that works. */
+export type InputDetail = { field?: string; header?: string; allowed?: unknown; example?: Record<string, unknown> };
 
 /**
  * The one input error of every API route. Handlers throw it; `inputReply` turns it into
- * `{error: code, message, field?, header?, allowed?}`, so `field` reaches the agent on every route.
+ * `{error: code, message, field?, header?, allowed?, example?}`, so `field` reaches the agent on every route.
  */
 export class InputError extends Error {
   readonly status: number;

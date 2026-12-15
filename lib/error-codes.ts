@@ -17,7 +17,7 @@ export const ERROR_CODES = [
   "runner_update_required", "signature_mismatch", "slow_down", "split_apk", "staging_full", "storage_full", "talkback_failed", "talkback_off", "timeout",
   "too_large", "too_many_notes", "tools_unavailable", "transfer_timeout", "ui_failed", "ui_unavailable", "unauthorized",
   "unavailable", "uncertain_outcome", "unsupported_abi", "unsupported_sdk", "upload_failed", "upload_too_large",
-  "verification_failed", "version_downgrade",
+  "verification_failed", "version_downgrade", "web_page",
 ] as const;
 
 export const ERRORS_DOC = "references/tasks/errors.md";

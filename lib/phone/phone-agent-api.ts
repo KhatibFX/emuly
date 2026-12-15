@@ -686,11 +686,11 @@ export function createPhoneAgentApi({ user, phones, phone, service, adb, uploadT
           const item = file as Record<string, unknown> | null;
           if (!item || typeof item !== "object" || typeof item.name !== "string" || !item.name || item.name.length > 255
             || !Number.isSafeInteger(item.size) || (item.size as number) < 0
-            || typeof item.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(item.sha256)) {
-            bad(400, `files[${index}] needs name, size in bytes, and sha256 as 64 lowercase hex characters.`, { field: `files[${index}]` });
+            || typeof item.sha256 !== "string" || !/^[0-9a-f]{64}$/i.test(item.sha256)) {
+            bad(400, `files[${index}] needs name, size in bytes, and sha256 as 64 hex characters.`, { field: `files[${index}]` });
           }
           total += item.size as number;
-          return { name: item.name, size: item.size as number, sha256: item.sha256 };
+          return { name: item.name, size: item.size as number, sha256: item.sha256.toLowerCase() };
         });
         if (total > ADB_UPLOAD_MAX_BYTES) {
           return json({ error: "upload_too_large", limit_bytes: ADB_UPLOAD_MAX_BYTES,

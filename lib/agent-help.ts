@@ -12,7 +12,7 @@
  * so new routes get the help without extra code. Fields a route already set are never replaced,
  * with one exception: the generic "Phone not found." message gets the phone id (see `not_found`).
  * `docs` links to the section for the code in the skill's errors page. Failed install and file fetch
- * jobs in 200 replies get `docs` too (`addJobDocs`).
+ * jobs in 200 replies get `docs` too, and failed installs get a next step in `hint` (`addJobHelp`).
  */
 
 import { errorDocsUrl, isErrorCode } from "./error-codes.ts";
@@ -51,11 +51,13 @@ export function callerOf(headers: Headers): Caller {
 /** Where the skill and the help install the CLI, so each new chat finds the same copy. */
 export const CLI_PATH = "~/.config/emuly/emuly.mjs";
 
+/** PowerShell does not expand ~ inside an argument to a native program such as curl.exe or node. */
+const cliPath = (caller: Caller) => caller === "powershell" ? CLI_PATH.replace("~/", "$HOME/") : CLI_PATH;
+
 /** The `use_cli` block: how to get the CLI from this same server, for this caller's shell. */
 export function useCli(caller: Caller, baseUrl: string, args = "login") {
   const base = baseUrl.replace(/\/$/, "");
-  // PowerShell does not expand ~ inside an argument to a native program such as curl.exe.
-  const path = caller === "powershell" ? CLI_PATH.replace("~/", "$HOME/") : CLI_PATH;
+  const path = cliPath(caller);
   return {
     why: "The Emuly CLI signs in, retries and picks the upload route for you, so most of these errors do not happen.",
     install: caller === "powershell"
@@ -146,7 +148,14 @@ const HELPERS: Record<string, Helper> = {
     out.fix ??= { method: "POST", path: "/v1/agent/device" };
     out.needs_user ??= true;
   },
-  not_found(out, id) {
+  not_found(out, id, { pathname }) {
+    // The runner's text for an unknown install id (phone/runner/apps.mjs). It drops finished installs when it
+    // starts, and 24 h after they end, so the install may have worked.
+    if (id && out.message === "Installation not found." && /\/app-installs\/[^/]/.test(pathname)) {
+      out.fix ??= { method: "GET", path: `${phonePath(id)}/app-installs` };
+      out.hint ??= `A phone restart or a runner update clears finished installs, and each one is cleared after 24 hours. If the list (fix) does not have this id, check GET ${phonePath(id)}/apps before you install again: the app may already be there.`;
+      return;
+    }
     // Same reply for a deleted phone, a wrong id and another user's phone. The one replaced field:
     // the generic message becomes one with the id, which the caller sent, so it leaks nothing.
     if (!id || out.message !== "Phone not found.") return;
@@ -178,6 +187,13 @@ const HELPERS: Record<string, Helper> = {
     out.fix ??= { same_request: true };
   },
   rate_limited(out) {
+    // The account limit on installs (lib/phone/app-admission.ts). Each phone holds one slot, and a phone with a
+    // slot is not refused, so both installs are on other phones. Reading a finished install there frees its slot.
+    if (typeof out.message === "string" && out.message.startsWith("Two installations are already active.")) {
+      out.fix ??= { method: "GET", path: "/v1/phones" };
+      out.hint ??= "Two other phones on this account have an active install. List the phones (fix), then read GET /v1/phones/{id}/app-installs on each other running phone. Wait for one install to end, or cancel one only if you started it or the user agrees. Then send this install again.";
+      return;
+    }
     out.hint ??= "Wait retry_after seconds. To wait for a phone, use GET /v1/phones/{id}?wait_for=ready instead of starting it again.";
   },
   not_installed(out, id) {
@@ -187,12 +203,18 @@ const HELPERS: Record<string, Helper> = {
   operation_active(out, id, { pathname }) {
     // One install and one file fetch at a time: read the active one, then wait for it or cancel it.
     const jobs = /\/file-fetches(\/|$)/.test(pathname) ? "file-fetches" : "app-installs";
+    const active = out.active as { id?: unknown; stage?: unknown; canCancel?: unknown } | undefined;
+    if (id && jobs === "app-installs" && typeof active?.id === "string") activeInstallHelp(out, `${phonePath(id)}/app-installs/${active.id}`, active);
     if (id) out.fix ??= { method: "GET", path: `${phonePath(id)}/${jobs}` };
   },
   offset_conflict(out, id, { pathname }) {
     const job = /\/app-installs\/([^/]+)/.exec(pathname)?.[1];
     if (id && job) out.fix ??= { method: "GET", path: `${phonePath(id)}/app-installs/${job}` };
     out.hint ??= "Read bytesReceived from the installation, then send the next chunk from that offset.";
+  },
+  storage_full(out, id) {
+    // A create checks the codespace disk before there is a job, so this error reply needs the help too.
+    if (CODESPACE_DISK.test(String(out.message))) Object.assign(out, { ...codespaceDiskHelp(id), ...out });
   },
   adb_busy: retrySame,
   recording_busy(out, id) {
@@ -213,6 +235,19 @@ const HELPERS: Record<string, Helper> = {
   },
 };
 
+/** The exact wait and cancel calls for the install that blocks a new one. */
+function activeInstallHelp(out: Record<string, unknown>, path: string, active: { stage?: unknown; canCancel?: unknown }) {
+  // An upload moves only when its owner sends chunks, so a wait alone can last until the upload expires.
+  // So an upload gets one read, not a repeated wait.
+  out.fix ??= active.stage === "uploading" ? { method: "GET", path }
+    : { method: "GET", path, repeat_until: { stage: INSTALL_END }, every_s: 5, max_tries: 120 };
+  if (active.canCancel === true) out.cancel ??= { method: "POST", path: `${path}/cancel` };
+  const wait = active.stage === "uploading"
+    ? "This upload waits for its chunks. If it is yours, send the rest from active.bytesReceived, or call complete if bytesReceived equals totalBytes. If bytesReceived does not grow, waiting does not help."
+    : "Wait for this install to end (fix), then send your request again.";
+  out.hint ??= active.canCancel === true ? `${wait} Cancel it (cancel) only if you started it or the user agrees.` : `${wait} It cannot be cancelled now.`;
+}
+
 /** The phone setup is missing a tool. A new start runs the setup again, and the setup installs it. */
 function restartPhone(out: Record<string, unknown>, id: string | undefined) {
   if (!id) return;
@@ -223,22 +258,84 @@ function retrySame(out: Record<string, unknown>) {
   out.fix ??= { same_request: true };
 }
 
+const INSTALL_END = ["succeeded", "failed", "cancelled", "expired", "interrupted"];
 /** Job states whose code tells the agent what went wrong. */
 const FAILED_JOB = new Set(["failed", "interrupted", "cancelled"]);
 /** Bodies that hold install or file fetch jobs. Success replies stay unread on every other route. */
 const JOB_ROUTE = /^\/v1\/phones\/[^/]+\/(app-installs|file-fetches)(\/|$)/;
 
+/** How to send a local APK: the CLI from the skill's path, or the API without it. */
+const uploadApk = (id: string | undefined, caller: Caller) =>
+  `Download the APK file, then upload it: node ${cliPath(caller)} install ${id ?? "<phone>"} app.apk (without the CLI: POST ${id ? phonePath(id) : "/v1/phones/<phone>"}/app-installs with "source": "upload")`;
+/** runner apps.mjs `space()`: the codespace disk is low, not Android's storage. */
+const CODESPACE_DISK = /free disk space/;
+/** Uninstalling apps does not give space back to the codespace disk, so never ask the user for that. */
+const codespaceDiskHelp = (id: string | undefined): Record<string, unknown> => ({
+  hint: "The codespace disk is too low. Do not uninstall apps: that does not free this disk. An install from a link needs 2 GB free, an upload needs 1 GB plus the APK size, so upload the APK if you sent a link. If that fails too, read the phone (fix), tell the user, and offer to make a new phone. Ask before you delete the old one.",
+  ...(id ? { fix: { method: "GET", path: phonePath(id) } } : {}),
+});
+/** The runner matches a key with finished installs too: the same key gives back the old job, or key_conflict. */
+const NEW_KEY = " Each new install needs a new key.";
+const SETUP_AGAIN = "Follow fix: stop the phone, then start it. The setup installs the missing tools. Then install again.";
+const CHECK_APPS = "List the apps (fix). Install again only if the app or the new version is not there.";
+/** The next step for each code a failed install can have. `{upload}` becomes the upload step (uploadApk). */
+const INSTALL_NEXT: Record<string, string> = {
+  web_page: "Do not send this link again. {upload}, or send the direct link of the APK file. If it was a direct link, it may be expired or need a login: get a new link.",
+  download_failed: "Check that the link is a direct HTTPS link to the APK, then try once more. If it fails again: {upload}.",
+  empty_apk: "The link gave no data. {upload}, or use another link.",
+  encoded_download: "{upload}, or use a link that sends the file uncompressed.",
+  redirect_limit: "Use the final link of the APK file. Or: {upload}.",
+  invalid_url: "The link redirects to an address that is not plain HTTPS on port 443. {upload}.",
+  private_url: "The phone cannot download from a private address. {upload}.",
+  transfer_timeout: "Start the install again once. For a slow link: {upload}.",
+  digest_mismatch: "Compute the SHA-256 of the APK again, then start a new install and send the whole file.",
+  too_large: "Build or download a smaller APK, for example for one processor type (x86_64).",
+  storage_full: "Android's storage is full. List the apps (GET the phone's /apps) and ask the user which ones to uninstall. Then install again.",
+  invalid_apk: "Check that the file is a signed APK, not a web page, an AAB or a split set. Build or download it again, then install the new file.",
+  split_apk: "Get a universal APK. Or install all the parts together with adb install-multiple.",
+  unsupported_abi: "Get a universal or x86_64 APK, then install that file.",
+  unsupported_sdk: "Get an APK build that supports this phone's Android version, then install that file.",
+  signature_mismatch: "Use an APK with the same signing key. Or ask the user before you uninstall the old app: its data goes too.",
+  version_downgrade: "Install again with allowDowngrade: true to keep the data, or use a newer APK.",
+  install_failed: "Check the APK file, then try once more. If it fails again, tell the user what message says.",
+  verification_failed: CHECK_APPS,
+  uncertain_outcome: CHECK_APPS,
+  tools_unavailable: SETUP_AGAIN,
+  isolation_unavailable: SETUP_AGAIN,
+  cancelled: "Start the install again only if you or the user still want it.",
+};
+
+/** The code that fits an install which ended with a stage and no code (the runner gives none on a cancel or a restart). */
+const STAGE_CODE: Record<string, string> = { cancelled: "cancelled", interrupted: "uncertain_outcome" };
+
+/** The next step of a failed install: `hint`, and `fix` when one call is the step. */
+function installNext(code: string, id: string | undefined, message: unknown, caller: Caller): Record<string, unknown> {
+  if (!Object.hasOwn(INSTALL_NEXT, code)) return {};
+  if (code === "storage_full" && CODESPACE_DISK.test(String(message))) return codespaceDiskHelp(id);
+  const out: Record<string, unknown> = { hint: INSTALL_NEXT[code]!.replace("{upload}", () => uploadApk(id, caller)) + NEW_KEY };
+  if (id && INSTALL_NEXT[code] === CHECK_APPS) out.fix = { method: "GET", path: `${phonePath(id)}/apps` };
+  if (INSTALL_NEXT[code] === SETUP_AGAIN) restartPhone(out, id);
+  return out;
+}
+
 /**
- * Adds `docs` to each failed install or file fetch job. Those replies are 200s, so `addAgentHelp`
- * never sees their `errorCode` (installs) or `error_code` (file fetches). Pure.
+ * Adds `docs` to each failed install or file fetch job, and the next step to each failed install.
+ * Those replies are 200s, so `addAgentHelp` never sees their `errorCode` (installs) or `error_code`
+ * (file fetches). The new `hint` replaces the runner's "call complete" hint for a cached APK, which is
+ * wrong after a failure. The dashboard refuses a hint over 512 characters (parseAppInstall). Pure.
  */
-export function addJobDocs(body: Record<string, unknown>, baseUrl: string): Record<string, unknown> {
+export function addJobHelp(body: Record<string, unknown>, baseUrl: string, pathname: string, caller: Caller = "other"): Record<string, unknown> {
+  const id = phoneIdOf(pathname);
+  const install = /\/app-installs(\/|$)/.test(pathname);
   const one = (job: unknown) => {
     if (!job || typeof job !== "object") return job;
     const record = job as Record<string, unknown>;
-    const code = record.errorCode ?? record.error_code;
-    if (typeof code !== "string" || !isErrorCode(code) || !FAILED_JOB.has(String(record.stage)) || has(record, "docs")) return job;
-    return { ...record, docs: errorDocsUrl(baseUrl, code) };
+    const stage = String(record.stage);
+    // No code and no docs section: the stage says it all.
+    if (install && stage === "expired") return { ...record, hint: "This install ended before Android installed the APK. Start a new install with a new key." };
+    const code = record.errorCode ?? record.error_code ?? (install ? STAGE_CODE[stage] : undefined);
+    if (typeof code !== "string" || !isErrorCode(code) || !FAILED_JOB.has(stage) || has(record, "docs")) return job;
+    return { ...record, ...(install ? installNext(code, id, record.message, caller) : {}), docs: errorDocsUrl(baseUrl, code) };
   };
   for (const list of ["operations", "fetches"]) {
     if (Array.isArray(body[list])) return { ...body, [list]: (body[list] as unknown[]).map(one) };
@@ -265,7 +362,7 @@ export async function withAgentHelp(response: Response, request: Request, baseUr
     body = JSON.parse(text);
   } catch { return response; }
   if (!body || typeof body !== "object" || Array.isArray(body)) return response;
-  const helped = job ? addJobDocs(body as Record<string, unknown>, baseUrl) : addAgentHelp(body as Record<string, unknown>, {
+  const helped = job ? addJobHelp(body as Record<string, unknown>, baseUrl, pathname, callerOf(request.headers)) : addAgentHelp(body as Record<string, unknown>, {
     status: response.status, pathname, headers: request.headers, baseUrl,
     retryAfter: response.headers.get("retry-after"),
   });

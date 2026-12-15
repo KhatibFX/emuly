@@ -2,6 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import https from "node:https";
+import { EventEmitter } from "node:events";
+import { syncBuiltinESMExports } from "node:module";
+import { Readable } from "node:stream";
 import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { createApps } from "../../phone/runner/apps.mjs";
@@ -13,6 +17,50 @@ test("APK downloads reject unsafe protocols and private destinations before cons
   assert.equal(apkUrl("https://example.com/download?token=private").protocol, "https:");
   for (const ip of ["127.0.0.1", "10.0.2.2", "169.254.169.254", "100.100.100.200", "192.168.0.1", "[::1]", "[::ffff:127.0.0.1]", "[2001:db8::1]", "[2002:7f00:1::]", "[fc00::1]"])
     await assert.rejects(downloadApk(`https://${ip}/app.apk`, { signal: new AbortController().signal, maxBytes: 100, write: async () => { assert.fail("Private targets cannot supply APK bytes"); } }), /public addresses/);
+});
+test("A link to a web page fails as web_page before any byte is written; an APK with a wrong type still downloads", async () => {
+  const get = async (contentType: string, body: string, encoded = false, status = 200) => {
+    let written = "";
+    await downloadApk("https://example.com/app", { signal: new AbortController().signal, maxBytes: 1000,
+      write: async (bytes: Buffer) => { written += bytes.toString(); },
+      download: (async (_url: string, { onResponse, write }: { onResponse: (info: object) => void; write: (bytes: Buffer, total: null) => Promise<void> }) => {
+        onResponse({ status, contentType, encoded }); await write(Buffer.from(body), null);
+        return { url: "", bytes: body.length, contentType };
+      }) as never }).catch(error => { assert.equal(written, "", "a refused page writes nothing"); throw error; });
+    return written;
+  };
+  const webPage = { code: "web_page", message: "This link returned a web page. Download the APK, then upload it." };
+  await assert.rejects(get("text/html; charset=utf-8", "<!-- store --><html>"), webPage);
+  await assert.rejects(get("application/octet-stream", "\n<!DOCTYPE html><html>"), webPage);
+  await assert.rejects(get("text/html", "\x1f\x8b", true), webPage, "a compressed page");
+  for (const status of [401, 403, 406]) await assert.rejects(get("text/html", "PK", false, status), webPage, `a store page with ${status}`);
+  assert.equal(await get("text/html", "PK", false, 404), "PK", "a 404 page goes on to the status check of safeDownload");
+  assert.equal(await get("text/html", "PK\x03\x04apk"), "PK\x03\x04apk");
+  assert.equal(await get("application/octet-stream", "PK\x03\x04apk"), "PK\x03\x04apk");
+});
+test("the real downloader: a store page is web_page for each status, and 1-byte chunks keep an APK", async () => {
+  const real = https.request;
+  const get = async (status: number, type: string, chunks: string[], encoding?: string) => {
+    https.request = ((_url: unknown, _options: unknown, done: (response: unknown) => void) => {
+      const response = Object.assign(Readable.from(chunks.map(chunk => Buffer.from(chunk))), { statusCode: status,
+        headers: { "content-type": type, ...(encoding ? { "content-encoding": encoding } : {}) } });
+      return Object.assign(new EventEmitter(), { setTimeout() {}, destroy() {}, end: () => setImmediate(done, response) });
+    }) as never;
+    syncBuiltinESMExports();
+    let written = "";
+    await downloadApk("https://93.184.216.34/a", { signal: new AbortController().signal, maxBytes: 1000, write: async (bytes: Buffer) => { written += bytes.toString(); } });
+    return written;
+  };
+  try {
+    for (const status of [200, 401, 403, 406]) await assert.rejects(get(status, "text/html", ["<html>"]), { code: "web_page" }, String(status));
+    await assert.rejects(get(200, "text/html", ["zipped"], "gzip"), { code: "web_page" });
+    await assert.rejects(get(404, "text/html", ["<html>"]), { code: "download_failed" });
+    await assert.rejects(get(200, "application/octet-stream", ["PK"], "gzip"), { code: "encoded_download" });
+    await assert.rejects(get(200, "application/octet-stream", []), { code: "empty_apk" });
+    await assert.rejects(get(200, "text/html", ["<", "html>"]), { code: "web_page" });
+    assert.equal(await get(200, "text/html", ["P", "K", "rest"]), "PKrest");
+    assert.equal(await get(200, "application/octet-stream", ["x"]), "x", "a 1-byte file still reaches the APK check");
+  } finally { https.request = real; syncBuiltinESMExports(); }
 });
 test("APK chunks are idempotent, preserve byte order, reject conflicts and produce the actual file digest", async () => {
   const root = await mkdtemp(join(tmpdir(), "apps-test-"));
@@ -41,7 +89,12 @@ test("Runner restart expires incomplete uploads and raises seq; cancellation fre
   try {
     const apps = await createApps(deps);
     const operation = await apps.create({ source: "upload", key: randomUUID(), filename: "test.apk", totalBytes: 5 });
-    await assert.rejects(apps.create({ source: "upload", key: randomUUID(), filename: "next.apk", totalBytes: 5 }));
+    await assert.rejects(apps.create({ source: "upload", key: randomUUID(), filename: "next.apk", totalBytes: 5 }),
+      (error: { code: string; active: Record<string, unknown> }) => {
+        assert.equal(error.code, "operation_active");
+        assert.deepEqual([error.active.id, error.active.stage, error.active.bytesReceived, error.active.key], [operation.id, "uploading", 0, undefined]);
+        return true;
+      });
     const recovered = await createApps(deps);
     assert.equal(recovered.status(operation.id).stage, "expired");
     assert.equal(recovered.status(operation.id).seq, operation.seq + 1, "seq is stored, so the expiry raises it past the old value");

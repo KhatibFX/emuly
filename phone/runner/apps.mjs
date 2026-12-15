@@ -295,7 +295,8 @@ export async function createApps({ root, sdk, run, adb, exclusive, booted, onCha
         return view(previous);
       }
       const active = [...records.values()].find(item => !terminal(item.stage));
-      if (active) fail(409, "operation_active", "Another installation is active. Refresh its status first.");
+      // The active install goes with the error, so the agent can wait for it or cancel it with no extra call.
+      if (active) throw Object.assign(new AppError(409, "operation_active", "Another installation is active. Refresh its status first."), { active: view(active) });
       if ([...records.values()].filter(item => Date.now() - Date.parse(item.createdAt) < 60_000).length >= 6)
         fail(429, "rate_limit", "Too many installation requests. Try again in a minute.");
       await space(input.source === "upload" ? input.totalBytes : MAX_APK);
