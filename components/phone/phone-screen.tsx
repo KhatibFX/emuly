@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { downloadRecording, usePhoneVideo } from "@/components/phone/use-phone-video";
 import { AgentOverlay } from "@/components/phone/agent-overlay";
+import { ScreenElements } from "@/components/phone/screen-elements";
 import { pngConnection } from "@/components/phone/png-connection";
 import { MAX_TEXT, textToSend } from "@/components/phone/phone-text-input";
 import { screenPoint, phoneKeys } from "@/lib/phone/phone-video";
@@ -40,7 +41,7 @@ function ControlIcon({ name }: { name: keyof typeof controlIcons }) {
 }
 
 /** `aspect` is the screen width / height, so the placeholder has the same shape as the video. */
-export function PhoneScreen({ id, live, resting, quality = "auto", aspect = 0.5 }: { id: string; live: boolean; resting: boolean; quality?: StreamQuality; aspect?: number }) {
+export function PhoneScreen({ id, live, resting, quality = "auto", aspect = 0.5, elements = false }: { id: string; live: boolean; resting: boolean; quality?: StreamQuality; aspect?: number; elements?: boolean }) {
   const [frame, setFrame] = useState("");
   const [screenshotFresh, setScreenshotFresh] = useState(false);
   const [screenshotAt, setScreenshotAt] = useState(0);
@@ -64,7 +65,14 @@ export function PhoneScreen({ id, live, resting, quality = "auto", aspect = 0.5 
     ? `powershell -ExecutionPolicy Bypass -c "irm ${origin}/open/${id}.ps1 | iex"`
     : `curl -fsSL ${origin}/open/${id}.sh | sh`;
   const canvas = useRef<HTMLCanvasElement>(null);
-  const video = usePhoneVideo(id, live, quality, canvas);
+  const stream = usePhoneVideo(id, live, quality, canvas);
+  // Each input that can change the phone screen makes the listed screen elements old (screen-elements.tsx).
+  const elementsStale = useRef<() => void>(undefined);
+  const video = { ...stream, send(body: Record<string, unknown>) {
+    const sent = stream.send(body);
+    if (sent && (body.type === "touch" ? body.action === "up" : ["key", "text", "paste", "wheel"].includes(String(body.type)))) elementsStale.current?.();
+    return sent;
+  } };
   const router = useRouter();
   const stage = useRef<HTMLDivElement>(null);
   const pressed = useRef(new Set<string>());
@@ -187,6 +195,7 @@ export function PhoneScreen({ id, live, resting, quality = "auto", aspect = 0.5 
     if (!live || (!video.active && !screenshotFresh) || inputBusy.current) return;
     inputBusy.current = true;
     setInputPending(true);
+    elementsStale.current?.();
     try {
       const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       if (!response.ok) throw new Error("Input failed");
@@ -200,6 +209,20 @@ export function PhoneScreen({ id, live, resting, quality = "auto", aspect = 0.5 
     const width = showCanvas ? canvas.current!.width : image.current!.naturalWidth;
     const height = showCanvas ? canvas.current!.height : image.current!.naturalHeight;
     return screenPoint(event.clientX, event.clientY, element.getBoundingClientRect(), width, height);
+  }
+  /** Taps a point given as a part (0 to 1) of the screen. For a screen element used without a pointer. */
+  function tapAt(x: number, y: number) {
+    const rect = (showCanvas ? canvas.current : image.current)?.getBoundingClientRect();
+    if (!rect || !fresh) return;
+    const event = { clientX: rect.left + x * rect.width, clientY: rect.top + y * rect.height }, point = position(event);
+    if (!point) return;
+    ripple(event);
+    if (!video.active) { void input({ type: "tap", x: point.x, y: point.y }); return; }
+    const used = new Set(pointers.current.values());
+    const pointer = Array.from({ length: 10 }, (_, i) => i).find(i => !used.has(i));
+    if (pointer === undefined) return;
+    video.send({ type: "touch", action: "down", pointer, ...point });
+    video.send({ type: "touch", action: "up", pointer, ...point });
   }
   // Mouse hover, as scrcpy's own window sends it: Android then shows hover states, such as app
   // icons that grow under the mouse. At most one hover for each animation frame (about 60 a second).
@@ -423,6 +446,7 @@ export function PhoneScreen({ id, live, resting, quality = "auto", aspect = 0.5 
       <canvas ref={canvas} className={s.screenImage} style={{ display: showCanvas ? "block" : "none" }} aria-label="Live Android screen" />
       {frame && <img ref={image} src={frame} alt="Android screen" className={s.screenImage} style={{ display: showCanvas ? "none" : "block" }} />}
       {!frame && !video.painted && <div className={s.screenPlaceholder} style={{ aspectRatio: aspect, width: `calc(var(--screen-height) * ${aspect})` }}>{video.stopped ? "Phone stopped" : live ? (video.starting ? "Starting video..." : "Connecting to the screen...") : resting ? "Resting" : "Waiting for Android..."}</div>}
+      {elements && fresh && <ScreenElements id={id} staleRef={elementsStale} onTap={tapAt} />}
       <div ref={ripples} className={s.tapLayer} aria-hidden="true" />
       <AgentOverlay id={id} live={live} delayMs={video.active ? video.stats.delay : 0}
         onActivity={at => { setLastAgentAt(at); setAgentNow(at); }} />

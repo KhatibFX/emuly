@@ -316,3 +316,21 @@ test("a read-only viewer gets video and may ack and ask for a keyframe, but any 
   assert.equal(session.writes.at(-1)?.[0], 2, "the same touch from a normal viewer reaches the phone");
   hub.closeAll();
 });
+
+test("lastChangeAt skips the repeats of a still screen, and sees a new picture", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000_000 });
+  const { hub, sessions } = setup();
+  assert.equal(hub.lastChangeAt(), undefined);
+  hub.attach(new FakeSocket(), "auto"); await flush();
+  const frame = (bytes: number, wait: number) => { t.mock.timers.tick(wait); sessions[0]!.emit("packet", Buffer.alloc(bytes)); };
+  frame(1037, 500);
+  const changed = Date.now();
+  assert.equal(hub.lastChangeAt(), changed);
+  frame(781, 100); frame(774, 100);
+  const last = Date.now();
+  for (const bytes of [774, 775, 773, 774]) frame(bytes, 100);
+  assert.equal(hub.lastChangeAt(), last);
+  frame(900, 4000);
+  assert.equal(hub.lastChangeAt(), Date.now());
+  hub.closeAll();
+});

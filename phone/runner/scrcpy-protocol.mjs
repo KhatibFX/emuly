@@ -86,6 +86,9 @@ export function controlMessage(input, { pointerBase = 0 } = {}) {
     if (!["move", "exit"].includes(input.action)) throw new Error("Invalid hover");
     b[1] = input.action === "move" ? 7 : 10;
     b.writeBigUInt64BE(0xFFFFFFFFFFFFFFFFn, 2);
+    // scrcpy 5.0.1 takes a HOVER_EXIT for a finger that stays down, and Android then drops every later
+    // touch. An action button other than the primary one (2 = secondary) makes it a mouse event.
+    if (input.action === "exit") b.writeUInt32BE(2, 24);
   } else {
     if (![input.dx, input.dy].every(n => Number.isFinite(n) && Math.abs(n) <= 16)) throw new Error("Invalid wheel");
     b.writeInt16BE(Math.round(input.dx / 16 * 32767), 13); b.writeInt16BE(Math.round(input.dy / 16 * 32767), 15);

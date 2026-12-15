@@ -51,7 +51,7 @@ const OPEN = 1;
 export function createHub({ open, share = true, lingerMs = LINGER_MS, switchLingerMs = SWITCH_LINGER_MS,
   now = Date.now, capabilities = ["clipboard", "hover"], onInput = () => {} }) {
   const entries = new Map();
-  let serial = 0;
+  let serial = 0, changedAt = 0, frameAt = 0, frameBytes = 0;
 
   function end(entry) {
     if (entry.ended) return;
@@ -95,6 +95,10 @@ export function createHub({ open, share = true, lingerMs = LINGER_MS, switchLing
       for (const viewer of [...entry.viewers]) viewer.audio(packet);
       return;
     }
+    // When the screen stops, the encoder repeats the last picture about 10 times, one each 100 ms, in
+    // frames of almost the same size (measured on Android 16: 772, 773, 772, ...). Those are no change.
+    if (now() - frameAt < 60 || Math.abs(packet.length - frameBytes) > 3) changedAt = now();
+    frameAt = now(); frameBytes = packet.length;
     if (flags & CONFIG) { entry.config = packet; entry.replay = []; entry.replayBytes = 0; }
     else if (flags & KEY) { entry.replay = [packet]; entry.replayBytes = packet.length; }
     else if (entry.replay.length) {
@@ -268,6 +272,8 @@ export function createHub({ open, share = true, lingerMs = LINGER_MS, switchLing
   }
 
   return { attach, closeAll, sessions: () => entries.size,
+    /** The time of the last video frame with a new picture, or undefined when no session runs. */
+    lastChangeAt: () => entries.size ? changedAt : undefined,
     /** Viewers of all sessions. A running recording counts as one viewer. */
     viewers: () => [...entries.values()].reduce((sum, entry) => sum + entry.viewers.size, 0) };
 }

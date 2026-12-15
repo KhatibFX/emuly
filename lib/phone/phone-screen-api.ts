@@ -3,6 +3,7 @@ import { NO_STORE, apiError, json as okJson } from "../http.ts";
 import { crossOrigin } from "../auth/origin.ts";
 import { phoneNotReady } from "./phone-not-ready.ts";
 import type { RunnerPath } from "./phone-link.ts";
+import { screenElements } from "./ui-labels.ts";
 
 type ScreenPhone = { state: string; android_state: string };
 /** Session identity and ownership are checked on every frame and input request. */
@@ -65,5 +66,47 @@ export function createPhoneScreenApi({ user, phone, runner }: {
       return new Response(bytes, { headers: { "Content-Type": "image/png", "Cache-Control": NO_STORE,
         "X-Content-Type-Options": "nosniff" } });
     } catch { return json("Screen unavailable. Retrying…", 502); }
+  };
+}
+
+/**
+ * GET ui for the phone page: the elements on the screen as labels and positions (ui-labels.ts).
+ * ?seen= names the screen that the page has. The runner answers when the screen is different, or after a
+ * wait (phone/runner/ui-live.mjs). ?after=input: a short wait, because the page blocks its buttons.
+ * The page asks every few seconds, so this writes no activity row.
+ */
+export function createPhoneElementsApi({ user, phone, runner }: {
+  user: () => Promise<{ id: number } | null>;
+  phone: (userId: number, id: string) => ScreenPhone | undefined | Promise<ScreenPhone | undefined>;
+  runner: (userId: number, id: string, path: RunnerPath, body: undefined, query: Record<string, string>) => Promise<Response>;
+}) {
+  return async function elements(request: Request, id: string) {
+    const identity = await user();
+    if (!identity) return apiError("unauthorized", "Sign in again.", 401);
+    // A same-origin GET has no Origin header, so only the browser's own mark proves the page sent it.
+    if (request.headers.get("sec-fetch-site") !== "same-origin") return apiError("forbidden", "Forbidden.", 403);
+    const stored = await phone(identity.id, id);
+    if (!stored) return apiError("not_found", "Phone not found.", 404);
+    if (stored.state !== "running" || stored.android_state !== "ready") {
+      const notReady = phoneNotReady(id, stored);
+      return okJson(notReady.body, 409, notReady.headers);
+    }
+    try {
+      const query = new URL(request.url).searchParams, seen = query.get("seen");
+      const response = await runner(identity.id, id, "/ui", undefined, { live: "1",
+        ...(seen && /^[a-f0-9]{16}$/.test(seen) ? { seen, wait: query.get("after") === "input" ? "2000" : "8000" } : {}) });
+      const tree = await response.json().catch(() => null) as { width?: unknown; height?: unknown; nodes?: unknown; version?: unknown; unchanged?: unknown; slow?: unknown } | null;
+      if (response.ok && tree?.unchanged === true) return okJson({ unchanged: true });
+      if (response.ok && Array.isArray(tree?.nodes)) {
+        // A runner older than 85 sends no screen size, so the elements have no place on the page.
+        if (typeof tree.width !== "number" || typeof tree.height !== "number") {
+          return apiError("runner_update_required", "The phone runner is too old to list screen elements.", 503);
+        }
+        return okJson({ ...(typeof tree.version === "string" ? { version: tree.version } : {}), ...(tree.slow === true ? { slow: true } : {}),
+          width: tree.width, height: tree.height, elements: screenElements(tree.nodes, tree.width, tree.height) });
+      }
+      if (response.status === 404) return apiError("runner_update_required", "The phone runner is too old to list screen elements.", 503);
+      return apiError("ui_unavailable", "The screen elements could not be read.", 503);
+    } catch { return apiError("request_failed", "The screen elements could not be read.", 502); }
   };
 }

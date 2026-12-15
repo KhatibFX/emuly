@@ -26,7 +26,7 @@ test("parseUi keeps useful visible nodes with a tap point, and all=1 keeps every
 test("the reader retries null root node, then fails with a hint", async () => {
   const replies = ["ERROR: null root node returned by UiTestAutomationBridge.", XML];
   const waits: number[] = [];
-  const reader = createUiReader({ adb: async () => replies.shift()!, sleep: async (ms: number) => { waits.push(ms); } });
+  const reader = createUiReader({ adb: async (args: string[]) => args[1] === "wm" ? "" : replies.shift()!, sleep: async (ms: number) => { waits.push(ms); } });
   const tree = await reader.read();
   assert.equal(tree.tries, 2);
   assert.equal(tree.count, 3);
@@ -55,4 +55,20 @@ test("parseUi reads single-quoted attributes, as Android writes text that has a 
   assert.equal(nodes[0]!.text, 'a"b c');
   assert.equal(nodes[1]!.text, `it's "x"`);
   assert.equal(nodes[1]!.desc, 'say "hi"');
+});
+
+test("the tree has no password text, and the size comes from wm size at the tree's rotation", async () => {
+  const xml = (rotation: number) => `<hierarchy rotation="${rotation}"><node text="hunter2" resource-id="a:id/pw" class="android.widget.EditText" package="a" content-desc="" password="true" enabled="true" bounds="[0,0][100,100]" /></hierarchy>`;
+  const read = (rotation: number, size: () => string) => createUiReader({ sleep: async () => {},
+    adb: async (args: string[]) => args[1] === "wm" ? size() : xml(rotation) }).read();
+  const size = "Physical size: 1080x2400\nOverride size: 720x1600\n";
+  const upright = await read(0, () => size);
+  assert.deepEqual([upright.width, upright.height], [720, 1600]);
+  assert.ok(!JSON.stringify(upright).includes("hunter2"));
+  assert.deepEqual(upright.nodes[0]!.flags, ["password"]);
+  const turned = await read(1, () => size);
+  assert.deepEqual([turned.width, turned.height], [1600, 720]);
+  const unknown = await read(0, () => { throw new Error("offline"); });
+  assert.equal(unknown.width, undefined);
+  assert.equal(unknown.count, 1);
 });

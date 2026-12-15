@@ -48,6 +48,10 @@
 .clipboardHint { margin: 0; color: var(--dim); font-size: 12px; }
 .clipboardActions { display: flex; flex-wrap: wrap; gap: 6px; }
 .error { margin: 0; padding: 0 20px 16px; color: var(--danger); font-size: 12px; }
+.elements { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+/* Invisible, but not with opacity: some browser agents skip elements with opacity 0. */
+.element { position: absolute; display: block; margin: 0; padding: 0; border: 0; overflow: hidden; background: transparent; color: transparent; font-size: 8px; line-height: 1; cursor: inherit; pointer-events: auto; user-select: none; }
+.elementsNote { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .tapLayer { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .tapRipple { position: absolute; width: 36px; height: 36px; margin: -18px 0 0 -18px; border-radius: 50%; background: rgba(255,255,255,.35); border: 1.5px solid rgba(255,255,255,.7); animation: tapRipple 380ms ease-out forwards; }
 @keyframes tapRipple {

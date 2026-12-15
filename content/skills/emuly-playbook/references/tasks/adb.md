@@ -145,6 +145,10 @@ short JSON, not XML:
   Send `POST /v1/phones/<id>/apps/update` and repeat it until it returns `{"status":"ready"}`, then retry.
   If you cannot update it, use the adb recipe below.
 
+- `width` and `height` are the screen size in pixels at this rotation. A password field has no `text`.
+- A browser signed in with a code at `<base>/device/start` needs no API call: its phone page has
+  one button for each element, and a click on it taps the element.
+
 The same data through the adb route, as XML (older runners). Retry the dump once if it prints
 "null root node":
 

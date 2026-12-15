@@ -72,7 +72,7 @@ Run one test file: `node --expose-gc --conditions=react-server --test --experime
   Delete both files after. Check with `turso db shell emuly "SELECT max(version) FROM schema_migrations"`.
 - Foreign keys can be off on a Turso connection. Code that deletes rows must delete child rows itself (see `lib/data/purge-deleted-phones.ts`). Phones are soft-deleted (`state = 'deleted'`).
 - Files that `node --test` loads must use relative imports with `.ts` extensions. The `@/` alias works only in Next.
-- **Runner:** when you change `phone/runner/`, raise `RUNNER_VERSION` in `phone/runner/contracts.mjs` (the server and the runner both read it there). For a scrcpy upgrade, change `SCRCPY_VERSION` in `phone/runner/scrcpy-protocol.mjs` and the release and SHA in `phone/scripts/setup.sh`.
+- **Runner:** when you change `phone/runner/`, raise `RUNNER_VERSION` in `phone/runner/contracts.mjs` (the server and the runner both read it there). For a scrcpy upgrade, change `SCRCPY_VERSION` in `phone/runner/scrcpy-protocol.mjs` and the release and SHA in `phone/scripts/setup.sh`. After a change in `phone/ui-reader/UiReader.java`, run `phone/ui-reader/build.sh` (Linux, with `javac` and the Android SDK).
 - **Skill:** when you change `content/skills/` or `content/agent/`, raise `AGENT_RUNBOOK_VERSION` in `lib/agent-runbook.ts`.
 - Never log tokens, secrets, OAuth codes or user IPs. Encrypt new secret columns with `seal` from `lib/auth/crypto.ts` and add them to `lib/auth/reencrypt.ts`.
 - Ask GitHub for no OAuth scope beyond `codespace`.

@@ -1,0 +1,167 @@
+// GET /ui?live=1: the elements for the phone page while an agent watches the live screen.
+//
+// It keeps one UI reader open (ui-session.mjs) and answers when the screen changed and is still again.
+// `uiautomator dump` takes 2 s, and fails on a moving screen. This takes milliseconds.
+//
+// Android lets one tool at a time use UiAutomation, and TalkBack stops while a tool holds it. So:
+//  - the reader is open only while the page asks, and closes after IDLE_CLOSE_MS;
+//  - a still screen gets one read in each wait: the video shows when it changes. After 0.3 s with no read, the reader
+//    leaves UiAutomation, and a tool that we do not know about (a direct adb connection) can use it;
+//  - when such a tool holds it, the page gets no elements for PAUSE_MS;
+//  - hold(work) closes it before TalkBack steps, `uiautomator`, `am instrument` and the plain GET /ui;
+//  - pause() gives agent-device the connection for PAUSE_MS after its last call;
+//  - it does not open when an accessibility service is on.
+import { createHash } from "node:crypto";
+import { UiError, parseUi } from "./ui-tree.mjs";
+
+const IDLE_CLOSE_MS = 15_000;
+const PAUSE_MS = 15_000;
+/** After a failed start, use `uiautomator dump` for this long. */
+const FAILED_MS = 20_000;
+/** A phone that opens an app or turns has no window for a moment. Try again for this long. */
+const FAIL_MS = 3_000;
+/** A read waits this long for hold(work) to end. */
+const HOLD_WAIT_MS = 4_000;
+/** The screen is still when two reads this far apart are equal. A screen that never stops is sent after MOVING_MS. */
+const STILL_MS = 200;
+const MOVING_MS = 1_200;
+const FAST_MS = 70;
+const SLOW_MS = 500;
+const CHECK_MS = 2_000;
+/** Keep reading this long after the last change: text can come after the picture. */
+const ACTIVE_MS = 2_000;
+/** Longest wait for a change. The phone link gives the runner 20 s. */
+const WAIT_MAX_MS = 8_000;
+/** A wait up to this long follows an input, so it reads fast. */
+const AFTER_INPUT_MS = 2_000;
+
+/** An adb call that needs UiAutomation, or that changes accessibility services. */
+export const usesUiAutomation = args => args.some(arg => /\b(uiautomator|am instrument|instrument)\b|accessibility/.test(String(arg)));
+
+const busy = () => new UiError(503, "ui_unavailable", "Another tool uses UiAutomation now.", "busy");
+
+/** A short name for one screen. The page sends it back to ask for the next, different screen. */
+const versionOf = tree => createHash("sha256").update(JSON.stringify([tree.package, tree.rotation, tree.width, tree.height, tree.nodes])).digest("hex").slice(0, 16);
+
+/**
+ * open() starts a UI reader (ui-session.mjs). dump() is the slow way (ui-tree.mjs).
+ * videoAt() is the time of the last new picture in the video, or undefined when no video runs.
+ * @param {{ adb: Function, videoAt?: () => number | undefined, open: () => Promise<any>, dump: () => Promise<any>, now?: () => number, sleep?: (ms: number) => Promise<void> }} options
+ */
+export function createLiveUi({ adb, open, dump, videoAt = () => undefined, now = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
+  let session, opening, idle, holds = 0, pausedUntil = 0, failedUntil = 0, checkedAt = 0, turn = 0, current, currentAt = 0, readAt = 0;
+
+  /** Can the screen differ from the last read? Yes when a video frame came since then, or soon after a change. */
+  const active = () => { const video = videoAt(); return video === undefined || video >= readAt || now() - currentAt < ACTIVE_MS; };
+
+  async function close() {
+    clearTimeout(idle);
+    await opening?.catch(() => {});
+    const old = session;
+    session = undefined;
+    await old?.close();
+  }
+
+  /** Is an accessibility service on? It can also start in Android Settings. */
+  async function check() {
+    if (checkedAt && now() - checkedAt < CHECK_MS) return;
+    const services = String(await adb(["shell", "settings get secure enabled_accessibility_services"], { timeout: 5000 })).trim();
+    if (services && services !== "null") {
+      await close();
+      throw new UiError(503, "ui_unavailable", "An accessibility service (such as TalkBack) is on, so the live elements are off.", "accessibility");
+    }
+    checkedAt = now();
+  }
+
+  async function connected() {
+    if (session?.closed) { // Another tool took the connection.
+      session = undefined;
+      pausedUntil = Math.max(pausedUntil, now() + PAUSE_MS);
+    }
+    const deadline = now() + HOLD_WAIT_MS;
+    while (holds && now() < deadline) await sleep(50);
+    if (holds || now() < pausedUntil) throw busy();
+    if (session) return session;
+    opening ??= open().then(value => { session = value; }, error => { throw Object.assign(error, { start: true }); }).finally(() => { opening = undefined; });
+    await opening;
+    if (holds || now() < pausedUntil) return connected();
+    return session;
+  }
+
+  async function once() {
+    await check();
+    const reader = await connected();
+    readAt = now();
+    const { width, height, xml } = await reader.read();
+    const tree = parseUi(xml);
+    if (!tree) throw new Error("No UI tree");
+    const full = { ...tree, width, height };
+    const version = versionOf(full);
+    if (version !== current) { current = version; currentAt = now(); }
+    return { ...full, version };
+  }
+
+  async function slow() {
+    const tree = await hold(dump);
+    return { ...tree, version: versionOf(tree), slow: true };
+  }
+
+  /**
+   * The screen now, or with `seen` the first screen that is not `seen`. After waitMs with no change the
+   * answer is { unchanged: true }. A newer read ends an older long wait, so old page requests do not pile up.
+   * @param {{ seen?: string, waitMs?: number }} options
+   */
+  async function read({ seen, waitMs = 0 } = {}) {
+    if (now() < failedUntil) return slow();
+    const mine = ++turn, end = now() + Math.min(WAIT_MAX_MS, Math.max(0, waitMs)), long = waitMs > AFTER_INPUT_MS;
+    checkedAt = 0;
+    clearTimeout(idle);
+    let last, checked = false, same = 0, changed = 0, failing = 0;
+    try {
+      for (;;) {
+        while (checked && long && current === seen && !active() && mine === turn && now() < end) await sleep(FAST_MS);
+        if (checked && long && current === seen && !active()) return { version: seen, unchanged: true };
+        let tree;
+        try { tree = await once(); }
+        catch (error) {
+          if (error instanceof UiError) throw error;
+          if (error?.busy) { pausedUntil = now() + PAUSE_MS; throw busy(); }
+          if (session?.closed) continue; // connected() answers "busy".
+          // The reader did not start, or a read failed during a window change or a hold.
+          failing ||= now();
+          if (error?.start || now() - failing > FAIL_MS) {
+            console.log(`[ui] live reader failed: ${String(error?.message ?? error).slice(0, 120)}`);
+            failedUntil = now() + FAILED_MS;
+            await close();
+            return await slow();
+          }
+          await sleep(FAST_MS);
+          continue;
+        }
+        failing = 0; checked = true;
+        const time = now();
+        if (tree.version !== last?.version) same = time;
+        last = tree;
+        if (tree.version !== seen) {
+          changed ||= time;
+          // A window that opens has no nodes for a moment. That is not the new screen.
+          if ((tree.count && time - same >= STILL_MS) || time - changed >= MOVING_MS) return tree;
+        } else { changed = 0; if (time >= end || (long && mine !== turn)) return { version: tree.version, unchanged: true }; }
+        await sleep(changed || !long ? FAST_MS : SLOW_MS);
+      }
+    } finally {
+      if (mine === turn) { clearTimeout(idle); idle = setTimeout(() => void close(), IDLE_CLOSE_MS); idle.unref?.(); }
+    }
+  }
+
+  /** Close the reader, and keep it closed until the work ends. */
+  async function hold(work) {
+    holds++;
+    try { await close(); return await work(); }
+    finally { holds--; }
+  }
+
+  return { read, hold, close,
+    /** agent-device needs the connection too. Its call must wait for this promise. */
+    async pause() { pausedUntil = now() + PAUSE_MS; if (session || opening) await close(); } };
+}

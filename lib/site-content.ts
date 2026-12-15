@@ -187,7 +187,7 @@ Sign-in for agents is the device sign-in (RFC 8628). The user approves each agen
 
 A key can delete a phone that failed to start (its create failed, so it has no codespace) without approval. Deleting any other phone needs the user's approval through \`POST ${b}/v1/phones/<id>/delete-requests\`, unless the user turned on **Let agents delete phones without asking** in Settings › Agents.
 
-Agents that can only use a browser get a code at ${b}/device/start, and the user approves it at ${b}/link.
+Agents that can only use a browser get a code at ${b}/device/start, and the user approves it at ${b}/link. On the phone page, that browser gets a button for each element on the phone screen. A click on the button taps the element.
 
 ## Docs
 

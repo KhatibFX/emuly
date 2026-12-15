@@ -405,7 +405,7 @@ export function createEmulyLinks({ token, tunnel, activity, observations, fetch:
           signal: entry.abort.signal, release };
       } catch (error) { release(); throw error; }
     },
-    /** query is only for GET /screenshot (scale) and GET /ui (all). */
+    /** query is only for GET /screenshot (scale) and GET /ui (all, live, seen, wait). */
     async request(phone: Owner, path: RunnerPath, body?: Record<string, unknown>, query?: Record<string, string>): Promise<Response> {
       assertCodespaceName(phone.codespaceName);
       if (!["/health", "/boot", "/stop", "/screenshot", "/ui", "/talkback", "/tap", "/key", "/agent-device-info", "/direct/revoke"].includes(path)) throw new Error("Invalid runner route");

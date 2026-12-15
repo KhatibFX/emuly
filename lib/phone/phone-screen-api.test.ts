@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createPhoneScreenApi } from "./phone-screen-api.ts";
+import { createPhoneElementsApi, createPhoneScreenApi } from "./phone-screen-api.ts";
 
 test("screen routes enforce session, ownership, readiness, origin, and input bounds before runner access", async () => {
   let identity: { id: number } | null = null;
@@ -60,4 +60,43 @@ test("the preview card asks the runner for a quarter-scale PNG; other values get
     assert.equal((await api(new Request(`https://emuly.test/screen.png${search}`), "phone-aaaa")).status, 200);
   }
   assert.deepEqual(queries, [{ scale: "0.25" }, undefined, undefined, undefined]);
+});
+
+test("the elements route checks the session, the page origin, the owner and readiness before the runner", async () => {
+  let identity: { id: number } | null = null, android = "ready", calls = 0;
+  let query: Record<string, string> = {};
+  let reply = () => Response.json({ width: 100, height: 200, nodes: [{ text: "Gmail", bounds: [0, 0, 50, 50] }] });
+  const api = createPhoneElementsApi({ user: async () => identity,
+    phone: (user, id) => user === 1 && id === "phone-aaaa" ? { state: "running", android_state: android } : undefined,
+    runner: async (_user, _id, path, _body, sent) => { calls++; assert.equal(path, "/ui"); query = sent; return reply(); } });
+  const get = (site: string | null = "same-origin", id = "phone-aaaa", search = "") =>
+    api(new Request(`https://emuly.test/app/phones/${id}/ui${search}`, { headers: site ? { "sec-fetch-site": site } : {} }), id);
+  assert.equal((await get()).status, 401);
+  identity = { id: 1 };
+  for (const site of ["cross-site", "same-site", "none", null]) assert.equal((await get(site)).status, 403);
+  assert.equal((await get("same-origin", "phone-bbbb")).status, 404);
+  android = "booting";
+  assert.equal((await get()).status, 409);
+  assert.equal(calls, 0);
+  android = "ready";
+  const ok = await get();
+  assert.equal(ok.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await ok.json(), { width: 100, height: 200, elements: [{ label: "Gmail", left: 0, top: 0, width: 50, height: 25 }] });
+  assert.deepEqual(query, { live: "1" });
+  // The page sends the screen it has. A value that is not a version never reaches the runner.
+  const seen = "0123456789abcdef";
+  reply = () => Response.json({ version: seen, unchanged: true });
+  assert.deepEqual(await (await get("same-origin", "phone-aaaa", `?seen=${seen}`)).json(), { unchanged: true });
+  assert.deepEqual(query, { live: "1", seen, wait: "8000" });
+  await get("same-origin", "phone-aaaa", `?seen=${seen}&after=input`);
+  assert.deepEqual(query, { live: "1", seen, wait: "2000" });
+  await get("same-origin", "phone-aaaa", "?seen=x%26all%3D1");
+  assert.deepEqual(query, { live: "1" });
+  const code = async () => { const response = await get(); return [response.status, (await response.json() as { error: string }).error]; };
+  reply = () => Response.json({ nodes: [] });
+  assert.deepEqual(await code(), [503, "runner_update_required"]);
+  reply = () => Response.json({ message: "busy", errorCode: "ui_unavailable" }, { status: 503 });
+  assert.deepEqual(await code(), [503, "ui_unavailable"]);
+  reply = () => { throw new Error("offline"); };
+  assert.deepEqual(await code(), [502, "request_failed"]);
 });

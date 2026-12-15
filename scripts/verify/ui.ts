@@ -7,6 +7,7 @@
 // Each scenario checks what the page shows, that no page render (RSC request) ran, and that the
 // console has no error. Screenshots go to .verify/ui/. Flags: --skip-build, --only <text>.
 // See docs/verify-and-ci-plan.md section 3.
+import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { chromium, type Browser, type BrowserContext, type Page, type Request, type WebSocketRoute } from "playwright";
 import type { Client } from "@libsql/client";
@@ -301,6 +302,7 @@ const OPUS_SILENCE = Buffer.from([0xf8, 0xff, 0xfe]);
  */
 function fakeVideo() {
   const sockets: WebSocketRoute[] = [];
+  const inputs: { type?: string; action?: string; x?: number; y?: number; width?: number; height?: number }[] = [];
   const state = { color: "red" as Color, pts: 0, keyframeRequests: 0, tickets: 0, stills: 0, audioHead: true };
   const packet = (flags: number, data: Buffer) => {
     const head = Buffer.alloc(17);
@@ -315,7 +317,7 @@ function fakeVideo() {
   };
   const sendConfig = (ws: WebSocketRoute | undefined) => { ws?.send(packet(2, Buffer.from(VIDEO_FIXTURE.config, "base64"))); };
   const video = {
-    state, sockets,
+    state, sockets, inputs,
     get socket() { return last(); },
     /** The phone screen changes to `color`: one keyframe, then its P frames. */
     show(color: Color) { sendColor(color, last()); },
@@ -333,6 +335,7 @@ function fakeVideo() {
         ws.onMessage(message => {
           if (typeof message !== "string") return;
           const body = JSON.parse(message) as { type?: string; time?: number };
+          if (["touch", "key", "text", "paste"].includes(body.type ?? "")) inputs.push(body);
           if (body.type === "ping") ws.send(JSON.stringify({ type: "pong", time: body.time, server: Date.now() }));
           if (body.type === "keyframe") { state.keyframeRequests++; sendConfig(ws); sendColor(state.color, ws); }
         });
@@ -374,8 +377,8 @@ const setHidden = (page: Page, hidden: boolean) => page.evaluate(value => {
   if (!value) window.dispatchEvent(new Event("focus"));
 }, hidden);
 
-async function openVideo(browser: Browser, world: World, video: ReturnType<typeof fakeVideo>) {
-  const tab = await open(browser, world, phonePath(RUN.id), { setup: async context => { await installVisibility(context); await video.setup(context); } });
+async function openVideo(browser: Browser, world: World, video: ReturnType<typeof fakeVideo>, setup?: (context: BrowserContext) => Promise<void>) {
+  const tab = await open(browser, world, phonePath(RUN.id), { setup: async context => { await installVisibility(context); await video.setup(context); await setup?.(context); } });
   const supported = await tab.page.evaluate(async () => "VideoDecoder" in window
     && (await VideoDecoder.isConfigSupported({ codec: "avc1.42c01f" })).supported === true).catch(() => false);
   check(supported, "this Chromium cannot decode H.264 with WebCodecs, so the video checks cannot run");
@@ -385,6 +388,70 @@ async function openVideo(browser: Browser, world: World, video: ReturnType<typeo
 }
 
 const VIDEO_SCENARIOS: [string, Scenario][] = [
+  ["video: screen elements: an agent taps by label; a person gets no buttons", async ({ world, browser }) => {
+    const key = `emuly_key_${randomBytes(32).toString("base64url")}`;
+    await world.database.execute({ sql: "INSERT INTO agent_keys (user_id, name, key_hash, created_at, expires_at) VALUES (1, 'verify-browser', ?, ?, ?)",
+      args: [createHash("sha256").update(key).digest("base64url"), new Date().toISOString(), new Date(Date.now() + 3_600_000).toISOString()] });
+    const screens = [
+      [{ label: "Gmail", left: 10, top: 10, width: 20, height: 10 }, { label: "Card", left: 0, top: 50, width: 100, height: 30 }, { label: "Buy", left: 80, top: 60, width: 15, height: 10 }],
+      [{ label: "Compose", left: 60, top: 80, width: 30, height: 10 }]];
+    let reads = 0, screen = 0, broken = false;
+    const elements = async (context: BrowserContext) => {
+      await context.route(/\/app\/phones\/[^/]+\/ui(\?|$)/, route => { reads++;
+        return broken ? route.fulfill({ status: 503, contentType: "application/json", body: "{}" })
+          : route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ width: 1080, height: 1920, elements: screens[screen] }) }); });
+    };
+    const person = fakeVideo(), human = await openVideo(browser, world, person, elements);
+    try {
+      await sleep(1000);
+      check(await human.page.getByRole("group", { name: "Phone screen elements" }).count() === 0 && reads === 0, `a person gets the elements (${reads} reads)`);
+      human.done();
+    } finally { await human.close(); }
+
+    const video = fakeVideo();
+    const tab = await openVideo(browser, world, video, async context => {
+      await elements(context);
+      await context.clearCookies();
+      await context.addCookies([{ name: "emuly_agent", value: key, domain: new URL(world.base).hostname, path: "/", httpOnly: true, sameSite: "Lax" }]);
+    });
+    try {
+      const button = (name: string) => tab.page.getByRole("button", { name, exact: true });
+      const taps = () => video.inputs.filter(input => input.type === "touch" && input.action === "down");
+      const at = (tap: (typeof video.inputs)[number] | undefined, x: number, y: number) => check(tap && Math.abs(tap.x! / tap.width! * 100 - x) < 2 && Math.abs(tap.y! / tap.height! * 100 - y) < 2, `tap ${JSON.stringify(tap)}, not ${x}% ${y}%`);
+      await button("Buy").click(); // The small button inside the card is on top.
+      at(taps()[0], 87.5, 65);
+      check(await button("Gmail").getAttribute("aria-disabled") === "true", "the old buttons still work after a tap");
+      const old = (await button("Gmail").boundingBox())!;
+      await tab.page.mouse.click(old.x + old.width / 2, old.y + old.height / 2);
+      check(taps().length === 1, "a click on an old button reached the phone");
+      await button("Gmail").click(); // Playwright waits until the button is enabled again.
+      at(taps()[1], 20, 15);
+      await until(async () => check(await button("Gmail").getAttribute("aria-disabled") === null, "the buttons stay disabled"), 5000);
+      screen = 1;
+      await button("Gmail").evaluate(node => (node as HTMLElement).click()); // A click with no pointer.
+      await button("Compose").waitFor({ timeout: 5000 });
+      check(taps().length === 3, `${taps().length} taps after element.click()`);
+      at(taps()[2], 20, 15);
+      await until(async () => check(await button("Compose").getAttribute("aria-disabled") === null, "Compose stays disabled"), 5000);
+      await button("Compose").press("Enter");
+      check(taps().length === 4 && !video.inputs.some(input => input.type === "key"), "Enter did not tap once, or also went to the phone as a key");
+      await until(async () => check(await button("Compose").getAttribute("aria-disabled") === null, "Compose stays disabled"), 5000);
+      const box = (await button("Compose").boundingBox())!;
+      await tab.page.mouse.move(box.x + 5, box.y + 5); await tab.page.mouse.down(); await tab.page.mouse.move(box.x + 5, box.y - 100, { steps: 5 }); await tab.page.mouse.up();
+      check(video.inputs.filter(input => input.action === "move").length >= 5, "a swipe from a button did not reach the phone");
+      await tab.page.addStyleTag({ content: '[aria-label="Phone screen elements"] button { box-shadow: inset 0 0 0 1px #fff; color: #fff !important }' });
+      await tab.page.screenshot({ path: shot("screen-elements") });
+await until(async () => check(await button("Compose").getAttribute("aria-disabled") === null, "Compose stays disabled"), 5000);
+      broken = true; // The screen never holds still: the old buttons go, and the picture takes clicks again.
+      const before = taps().length;
+      await button("Compose").click();
+      await button("Compose").waitFor({ state: "detached", timeout: 12_000 });
+      await tab.page.mouse.click(box.x + 5, box.y + 5);
+      check(taps().length === before + 2, "the picture does not take clicks without a tree");
+      tab.done({ ignore: /503/ });
+      return `${reads} reads`;
+    } finally { await tab.close(); }
+  }],
   ["video: the real decoder draws each new phone screen", async ({ world, browser }) => {
     const video = fakeVideo();
     const tab = await openVideo(browser, world, video);

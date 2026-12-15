@@ -55,6 +55,17 @@ function attributes(tag) {
   return result;
 }
 
+/**
+ * The display size from `wm size`, turned for the tree's rotation, or null. An override wins. The root
+ * node cannot give it: for a dialog, the root is only as large as the dialog.
+ */
+export function displaySize(output, rotation) {
+  const match = /Override size:\s*(\d+)x(\d+)/.exec(output) ?? /Physical size:\s*(\d+)x(\d+)/.exec(output);
+  const width = Number(match?.[1]), height = Number(match?.[2]);
+  if (!(width > 0 && height > 0)) return null;
+  return rotation % 2 ? { width: height, height: width } : { width, height };
+}
+
 const FLAGS = [["clickable", "clickable"], ["long-clickable", "long_clickable"], ["scrollable", "scrollable"],
   ["checkable", "checkable"], ["checked", "checked"], ["selected", "selected"], ["focused", "focused"], ["password", "password"]];
 
@@ -80,7 +91,8 @@ export function parseUi(xml, { all = false } = {}) {
     const useful = a.text || a["content-desc"] || a["resource-id"] || flags.some(flag => flag !== "disabled");
     if (!all && (!visible || !useful)) continue;
     nodes.push({
-      ...(a.text ? { text: a.text } : {}),
+      // A password never leaves the phone as text. The flag says what the field is.
+      ...(a.text && a.password !== "true" ? { text: a.text } : {}),
       ...(a["content-desc"] ? { desc: a["content-desc"] } : {}),
       ...(a["resource-id"] ? { id: a["resource-id"] } : {}),
       class: (a.class ?? "").replace(/^android\.(widget|view)\./, ""),
@@ -105,8 +117,14 @@ export function createUiReader({ adb, adbDumping = () => false, now = Date.now, 
     catch (error) { return `${error?.stdout ?? ""}\n${error?.stderr ?? ""}\n${error?.killed ? "timed out" : ""}`; }
   }
 
+  async function screenSize() {
+    try { return String(await adb(["shell", "wm", "size"], { timeout: 5000 })); }
+    catch { return ""; } // The tree still works without the size.
+  }
+
   async function read({ all = false } = {}) {
     const started = now();
+    const size = screenSize();
     let last = "", tries = 0, adbDump = false;
     for (;;) {
       tries++;
@@ -114,7 +132,7 @@ export function createUiReader({ adb, adbDumping = () => false, now = Date.now, 
       last = await attempt();
       adbDump ||= adbDumping();
       const tree = parseUi(last, { all });
-      if (tree) return { ...tree, tries, ms: now() - started };
+      if (tree) return { ...tree, ...displaySize(await size, tree.rotation), tries, ms: now() - started };
       const delay = delays[tries - 1];
       if (delay === undefined || now() - started + delay > budgetMs) break;
       await sleep(delay);

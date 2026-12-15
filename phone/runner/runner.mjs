@@ -8,6 +8,8 @@ import { createHub } from "./scrcpy-hub.mjs";
 import { createRecorder } from "./recording.mjs";
 import { gridOptions, makeGrid, scalePng, screenshotScale } from "./grid.mjs";
 import { createUiReader } from "./ui-tree.mjs";
+import { createLiveUi, usesUiAutomation } from "./ui-live.mjs";
+import { openUiSession } from "./ui-session.mjs";
 import { createTalkback } from "./talkback-route.mjs";
 import { createEvents } from "./events.mjs";
 import { createInstallNotifier } from "./install-notifier.mjs";
@@ -239,7 +241,8 @@ async function adbRoute(req, ticket, key) {
     if (!directory && isDownload(request.args)) directory = await mkdtemp(join(tmpdir(), "emuly-adb-"));
     const dump = request.args.some(arg => /\buiautomator\b/.test(String(arg)));
     if (dump) adbDumps++;
-    try { return await keyedAdb(key, request, () => runAdb(request, directory)); }
+    const work = () => keyedAdb(key, request, () => runAdb(request, directory));
+    try { return await (usesUiAutomation(request.args) ? liveUi.hold(work) : work()); }
     finally { if (dump) adbDumps--; if (!isScreencap(request.args)) screenChanged(); }
   } catch (error) {
     // A request that did not parse did not run.
@@ -474,6 +477,8 @@ function screenshot() {
 
 // GET /ui (ui-tree.mjs): the UI tree as JSON, with retries for "null root node".
 const ui = createUiReader({ adb, adbDumping: () => adbDumps > 0 });
+// GET /ui?live=1 (ui-live.mjs): the same tree for the phone page, fast, while an agent watches the live screen.
+const liveUi = createLiveUi({ adb, videoAt: () => scrcpy.lastChangeAt(), dump: () => ui.read(), open: () => openUiSession({ adb, ADB, SERIAL }) });
 // POST /talkback (talkback.mjs): TalkBack gestures through the emulator console.
 const talkback = createTalkback({ adb, adbPath: ADB, espeakApk: join(ROOT, "runner", "espeak-ng.apk"), piperApk: join(ROOT, "runner", "piper-tts.apk"), screenChanged: () => screenChanged(),
   // recorder is made later in this file; a line comes only after a TalkBack step, so it exists then.
@@ -561,7 +566,7 @@ const routes = {
   },
 
   "POST /text": createTextRoute({ adb }),
-  "POST /talkback": body => talkback.run(body),
+  "POST /talkback": body => liveUi.hold(() => talkback.run(body)),
 
   "GET /apps": () => apps.inventory(),
   "POST /apps/open": ({ packageId, restart, clear_data }) => apps.open(packageId, { restart: restart === true, clearData: clear_data === true }),
@@ -699,7 +704,10 @@ const server = createServer(async (req, res) => {
         "x-grid-start-ms": String(Math.round(layout.startS * 1000)), "x-grid-fps": String(options.fps), "x-grid-cols": String(layout.cols) });
       return res.end(jpeg);
     }
-    if (req.method === "GET" && path === "/ui") return send(200, await ui.read({ all: url.searchParams.get("all") === "1" }));
+    if (req.method === "GET" && path === "/ui") {
+      if (url.searchParams.get("live") !== "1") return send(200, await liveUi.hold(() => ui.read({ all: url.searchParams.get("all") === "1" })));
+      return send(200, await liveUi.read({ seen: url.searchParams.get("seen") ?? undefined, waitMs: Number(url.searchParams.get("wait")) || 0 }));
+    }
     // A smaller screenshot (?scale=0.5) costs the agent fewer image tokens. No scale: the full PNG.
     if (req.method === "GET" && path === "/screenshot" && url.searchParams.has("scale")) {
       const scale = screenshotScale(url.searchParams);
@@ -720,6 +728,8 @@ const server = createServer(async (req, res) => {
     if (path.startsWith("/agent-device/")) {
       screenChanged();
       res.once("close", screenChanged);
+      res.once("close", () => void liveUi.pause());
+      await liveUi.pause();
       return agentDevice.forward(req, res);
     }
     const handler = routes[`${req.method} ${path}`];
@@ -754,6 +764,7 @@ for (const [signal, code] of [["SIGTERM", 143], ["SIGINT", 130]]) process.once(s
   // The TalkBack log reader is a child adb process: without this it outlives the runner (seen after
   // a runner update: an old "logcat -v tag" reader with parent pid 1).
   talkback.reset();
+  void liveUi.close();
   recorder.close().catch(() => {}).finally(() => process.exit(code));
 });
 // The public direct port (direct-server.mjs). The key file is written by the server's private setup.

@@ -45,7 +45,9 @@ test("scrcpy controls match independent big-endian wire fixtures and reject unsa
   assert.equal(controlMessage({ type: "touch", action: "up", pointer: 1, x: 10, y: 20, width: 720, height: 1280 }).readUInt16BE(22), 0);
   const hover = controlMessage({ type: "hover", action: "move", x: 10, y: 20, width: 720, height: 1280 }, { pointerBase: 32 });
   assert.equal(hover.toString("hex"), "0207ffffffffffffffff0000000a0000001402d0050000000000000000000000");
-  assert.equal(controlMessage({ type: "hover", action: "exit", x: 10, y: 20, width: 720, height: 1280 })[1], 10);
+  // The action button (2) makes scrcpy take the exit for a mouse. Without it, a finger stays down.
+  assert.equal(controlMessage({ type: "hover", action: "exit", x: 10, y: 20, width: 720, height: 1280 }).toString("hex"),
+    "020affffffffffffffff0000000a0000001402d0050000000000000200000000");
   assert.throws(() => controlMessage({ type: "hover", action: "down", x: 10, y: 20, width: 720, height: 1280 }), /Invalid hover/);
   assert.equal(controlMessage({ type: "paste", text: "你好" }).toString("hex"), "0900000000000000000100000006e4bda0e5a5bd");
   assert.equal(controlMessage({ type: "rotate" }).toString("hex"), "0b");
