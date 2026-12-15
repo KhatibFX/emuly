@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addAgentHelp, addJobDocs, callerOf, withAgentHelp } from "./agent-help.ts";
+import { addAgentHelp, addJobHelp, callerOf, withAgentHelp } from "./agent-help.ts";
 import { V1_ROUTES } from "./v1-routes.ts";
 
 const BASE = "https://emuly.example";
@@ -166,12 +166,13 @@ test("runner codes get a next step where one helps", () => {
     { method: "GET", path: "/v1/phones/p-1/recording/status" });
 });
 
+const JOBS = "/v1/phones/p-1/app-installs";
 test("failed install and file fetch jobs in 200 replies get docs; other jobs and routes do not change", async () => {
-  const failed = addJobDocs({ id: "j", stage: "failed", errorCode: "signature_mismatch" }, BASE);
+  const failed = addJobHelp({ id: "j", stage: "failed", errorCode: "signature_mismatch" }, BASE, JOBS);
   assert.equal(failed.docs, `${BASE}/.well-known/skills/emuly-playbook/references/tasks/errors.md#signature_mismatch`);
-  const list = addJobDocs({ fetches: [{ stage: "failed", error_code: "checksum_mismatch" }, { stage: "done" }] }, BASE);
+  const list = addJobHelp({ fetches: [{ stage: "failed", error_code: "checksum_mismatch" }, { stage: "done" }] }, BASE, "/v1/phones/p-1/file-fetches");
   assert.deepEqual((list.fetches as Record<string, unknown>[]).map(job => job.docs !== undefined), [true, false]);
-  assert.equal(addJobDocs({ stage: "failed", errorCode: "made_up" }, BASE).docs, undefined);
+  assert.equal(addJobHelp({ stage: "failed", errorCode: "made_up" }, BASE, JOBS).docs, undefined);
   const request = new Request(`${BASE}/v1/phones/p-1/app-installs/j`, { headers: curl });
   const reply = await withAgentHelp(Response.json({ id: "j", stage: "failed", errorCode: "split_apk" }), request, BASE);
   assert.equal((await reply.json()).docs, `${BASE}/.well-known/skills/emuly-playbook/references/tasks/errors.md#split_apk`);
@@ -179,4 +180,17 @@ test("failed install and file fetch jobs in 200 replies get docs; other jobs and
   assert.equal(await withAgentHelp(done, request, BASE), done);
   const apps = Response.json({ apps: [] });
   assert.equal(await withAgentHelp(apps, new Request(`${BASE}/v1/phones/p-1/apps`), BASE), apps);
+});
+
+test("a failed install says the next step; a file fetch does not get install steps", () => {
+  const page = addJobHelp({ stage: "failed", errorCode: "web_page", hint: "Call complete now", message: "m" }, BASE, JOBS);
+  assert.match(String(page.hint), /upload it with `emuly install/, "the stale cached-APK hint is replaced");
+  assert.equal(page.message, "m");
+  const unsure = addJobHelp({ operations: [{ stage: "interrupted", errorCode: "uncertain_outcome" }] }, BASE, JOBS);
+  assert.deepEqual((unsure.operations as Record<string, unknown>[])[0]!.fix, { method: "GET", path: "/v1/phones/p-1/apps" });
+  const tools = addJobHelp({ stage: "failed", errorCode: "tools_unavailable" }, BASE, JOBS);
+  assert.equal((tools.fix as { path: string }).path, "/v1/phones/p-1/stop");
+  assertRoute(tools.fix as never);
+  const fetched = addJobHelp({ stage: "failed", error_code: "download_failed" }, BASE, "/v1/phones/p-1/file-fetches/j");
+  assert.equal(fetched.hint, undefined);
 });

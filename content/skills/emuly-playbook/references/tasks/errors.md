@@ -337,3 +337,7 @@ Android did not confirm the installed version. List apps, then install again if 
 
 ## version_downgrade
 The APK is older than the installed app. Send `allowDowngrade: true` to keep the data, or use a newer APK.
+
+## web_page
+The install link returned a web page, such as a store page, not an APK. Do not send the same link again.
+Download the APK file, then upload it: `emuly install <phone> app.apk`. Or send the direct HTTPS link of the APK file.

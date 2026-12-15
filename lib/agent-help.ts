@@ -12,7 +12,7 @@
  * so new routes get the help without extra code. Fields a route already set are never replaced,
  * with one exception: the generic "Phone not found." message gets the phone id (see `not_found`).
  * `docs` links to the section for the code in the skill's errors page. Failed install and file fetch
- * jobs in 200 replies get `docs` too (`addJobDocs`).
+ * jobs in 200 replies get `docs` too, and failed installs get a next step in `hint` (`addJobHelp`).
  */
 
 import { errorDocsUrl, isErrorCode } from "./error-codes.ts";
@@ -228,17 +228,59 @@ const FAILED_JOB = new Set(["failed", "interrupted", "cancelled"]);
 /** Bodies that hold install or file fetch jobs. Success replies stay unread on every other route. */
 const JOB_ROUTE = /^\/v1\/phones\/[^/]+\/(app-installs|file-fetches)(\/|$)/;
 
+const UPLOAD_APK = "Download the APK file, then upload it with `emuly install <phone> app.apk`";
+const SETUP_AGAIN = "Follow fix: stop the phone, then start it. The setup installs the missing tools. Then install again.";
+const CHECK_APPS = "List the apps (fix). Install again only if the app or the new version is not there.";
+/** The next step for each code a failed install can have. */
+const INSTALL_NEXT: Record<string, string> = {
+  web_page: `Do not send this link again. ${UPLOAD_APK}, or send the direct link of the APK file.`,
+  download_failed: `Check that the link is a direct HTTPS link to the APK, then try once more. If it fails again: ${UPLOAD_APK}.`,
+  empty_apk: `The link gave no data. ${UPLOAD_APK}, or use another link.`,
+  encoded_download: `${UPLOAD_APK}, or use a link that sends the file uncompressed.`,
+  redirect_limit: `Use the final link of the APK file. Or: ${UPLOAD_APK}.`,
+  invalid_url: `The link redirects to an address that is not plain HTTPS on port 443. ${UPLOAD_APK}.`,
+  private_url: `The phone cannot download from a private address. ${UPLOAD_APK}.`,
+  transfer_timeout: `Start the install again once. For a slow link: ${UPLOAD_APK}.`,
+  digest_mismatch: "Compute the SHA-256 of the APK again, then start a new install and send the whole file.",
+  too_large: "Build or download a smaller APK, for example for one processor type (x86_64).",
+  storage_full: "List the apps and ask the user which ones to uninstall. Then install again.",
+  invalid_apk: "Check that the file is a signed APK, not a web page, an AAB or a split set. Build or download it again, then install the new file.",
+  split_apk: "Get a universal APK. Or install all the parts together with `adb install-multiple`.",
+  unsupported_abi: "Get a universal or x86_64 APK, then install that file.",
+  unsupported_sdk: "Get an APK build that supports this phone's Android version, then install that file.",
+  signature_mismatch: "Use an APK with the same signing key. Or ask the user before you uninstall the old app: its data goes too.",
+  version_downgrade: "Install again with allowDowngrade: true to keep the data, or use a newer APK.",
+  install_failed: "Check the APK file, then try once more. If it fails again, tell the user what message says.",
+  verification_failed: CHECK_APPS,
+  uncertain_outcome: CHECK_APPS,
+  tools_unavailable: SETUP_AGAIN,
+  isolation_unavailable: SETUP_AGAIN,
+  cancelled: "Start the install again only if you or the user still want it.",
+};
+
+/** The next step of a failed install: `hint`, and `fix` when one call is the step. */
+function installNext(code: string, id: string | undefined): Record<string, unknown> {
+  if (!Object.hasOwn(INSTALL_NEXT, code)) return {};
+  const out: Record<string, unknown> = { hint: INSTALL_NEXT[code] };
+  if (id && INSTALL_NEXT[code] === CHECK_APPS) out.fix = { method: "GET", path: `${phonePath(id)}/apps` };
+  if (INSTALL_NEXT[code] === SETUP_AGAIN) restartPhone(out, id);
+  return out;
+}
+
 /**
- * Adds `docs` to each failed install or file fetch job. Those replies are 200s, so `addAgentHelp`
- * never sees their `errorCode` (installs) or `error_code` (file fetches). Pure.
+ * Adds `docs` to each failed install or file fetch job, and the next step to each failed install.
+ * Those replies are 200s, so `addAgentHelp` never sees their `errorCode` (installs) or `error_code`
+ * (file fetches). The new `hint` replaces the runner's "call complete" hint for a cached APK, which is
+ * wrong after a failure. Pure.
  */
-export function addJobDocs(body: Record<string, unknown>, baseUrl: string): Record<string, unknown> {
+export function addJobHelp(body: Record<string, unknown>, baseUrl: string, pathname: string): Record<string, unknown> {
+  const id = phoneIdOf(pathname);
   const one = (job: unknown) => {
     if (!job || typeof job !== "object") return job;
     const record = job as Record<string, unknown>;
     const code = record.errorCode ?? record.error_code;
     if (typeof code !== "string" || !isErrorCode(code) || !FAILED_JOB.has(String(record.stage)) || has(record, "docs")) return job;
-    return { ...record, docs: errorDocsUrl(baseUrl, code) };
+    return { ...record, ...(record.errorCode === undefined ? {} : installNext(code, id)), docs: errorDocsUrl(baseUrl, code) };
   };
   for (const list of ["operations", "fetches"]) {
     if (Array.isArray(body[list])) return { ...body, [list]: (body[list] as unknown[]).map(one) };
@@ -265,7 +307,7 @@ export async function withAgentHelp(response: Response, request: Request, baseUr
     body = JSON.parse(text);
   } catch { return response; }
   if (!body || typeof body !== "object" || Array.isArray(body)) return response;
-  const helped = job ? addJobDocs(body as Record<string, unknown>, baseUrl) : addAgentHelp(body as Record<string, unknown>, {
+  const helped = job ? addJobHelp(body as Record<string, unknown>, baseUrl, pathname) : addAgentHelp(body as Record<string, unknown>, {
     status: response.status, pathname, headers: request.headers, baseUrl,
     retryAfter: response.headers.get("retry-after"),
   });

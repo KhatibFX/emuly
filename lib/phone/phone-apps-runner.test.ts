@@ -14,6 +14,26 @@ test("APK downloads reject unsafe protocols and private destinations before cons
   for (const ip of ["127.0.0.1", "10.0.2.2", "169.254.169.254", "100.100.100.200", "192.168.0.1", "[::1]", "[::ffff:127.0.0.1]", "[2001:db8::1]", "[2002:7f00:1::]", "[fc00::1]"])
     await assert.rejects(downloadApk(`https://${ip}/app.apk`, { signal: new AbortController().signal, maxBytes: 100, write: async () => { assert.fail("Private targets cannot supply APK bytes"); } }), /public addresses/);
 });
+test("A link to a web page fails as web_page before any byte is written; an APK with a wrong type still downloads", async () => {
+  const get = async (contentType: string, body: string, encoded = false, status = 200) => {
+    let written = "";
+    await downloadApk("https://example.com/app", { signal: new AbortController().signal, maxBytes: 1000,
+      write: async (bytes: Buffer) => { written += bytes.toString(); },
+      download: (async (_url: string, { onResponse, write }: { onResponse: (info: object) => void; write: (bytes: Buffer, total: null) => Promise<void> }) => {
+        onResponse({ status, contentType, encoded }); await write(Buffer.from(body), null);
+        return { url: "", bytes: body.length, contentType };
+      }) as never }).catch(error => { assert.equal(written, "", "a refused page writes nothing"); throw error; });
+    return written;
+  };
+  const webPage = { code: "web_page", message: "This link returned a web page. Download the APK, then upload it." };
+  await assert.rejects(get("text/html; charset=utf-8", "<!-- store --><html>"), webPage);
+  await assert.rejects(get("application/octet-stream", "\n<!DOCTYPE html><html>"), webPage);
+  await assert.rejects(get("text/html", "\x1f\x8b", true), webPage, "a compressed page");
+  for (const status of [401, 403, 406]) await assert.rejects(get("text/html", "PK", false, status), webPage, `a store page with ${status}`);
+  assert.equal(await get("text/html", "PK", false, 404), "PK", "a 404 page goes on to the status check of safeDownload");
+  assert.equal(await get("text/html", "PK\x03\x04apk"), "PK\x03\x04apk");
+  assert.equal(await get("application/octet-stream", "PK\x03\x04apk"), "PK\x03\x04apk");
+});
 test("APK chunks are idempotent, preserve byte order, reject conflicts and produce the actual file digest", async () => {
   const root = await mkdtemp(join(tmpdir(), "apps-test-"));
   try {
