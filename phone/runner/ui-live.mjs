@@ -7,7 +7,7 @@
 //  - the reader is open only while the page asks, and closes after IDLE_CLOSE_MS;
 //  - a still screen gets one read in each wait: the video shows when it changes. After 0.3 s with no read, the reader
 //    leaves UiAutomation, and a tool that we do not know about (a direct adb connection) can use it;
-//  - when such a tool holds it, the page gets no elements for PAUSE_MS;
+//  - when such a tool holds it longer than BUSY_MS, the page gets no elements for PAUSE_MS;
 //  - hold(work) closes it before TalkBack steps, `uiautomator`, `am instrument` and the plain GET /ui;
 //  - pause() gives agent-device the connection for PAUSE_MS after its last call;
 //  - it does not open when an accessibility service is on.
@@ -16,6 +16,11 @@ import { UiError, parseUi } from "./ui-tree.mjs";
 
 const IDLE_CLOSE_MS = 15_000;
 const PAUSE_MS = 15_000;
+/** Another tool often holds UiAutomation for less than 1 s. Try again for this long before the pause. */
+const BUSY_MS = 1_000;
+const BUSY_RETRY_MS = 150;
+/** For PAUSE_MS after a short busy, wait this long before each read, so that the other tool can connect again. */
+const ROOM_MS = 1_000;
 /** After a failed start, use `uiautomator dump` for this long. */
 const FAILED_MS = 20_000;
 /** A phone that opens an app or turns has no window for a moment. Try again for this long. */
@@ -49,7 +54,7 @@ const versionOf = tree => createHash("sha256").update(JSON.stringify([tree.packa
  * @param {{ adb: Function, videoAt?: () => number | undefined, open: () => Promise<any>, dump: () => Promise<any>, now?: () => number, sleep?: (ms: number) => Promise<void> }} options
  */
 export function createLiveUi({ adb, open, dump, videoAt = () => undefined, now = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
-  let session, opening, idle, holds = 0, pausedUntil = 0, failedUntil = 0, checkedAt = 0, turn = 0, current, currentAt = 0, readAt = 0;
+  let session, opening, idle, holds = 0, pausedUntil = 0, failedUntil = 0, busyAt = -Infinity, checkedAt = 0, turn = 0, current, currentAt = 0, readAt = 0;
 
   /** Can the screen differ from the last read? Yes when a video frame came since then, or soon after a change. */
   const active = () => { const video = videoAt(); return video === undefined || video >= readAt || now() - currentAt < ACTIVE_MS; };
@@ -114,9 +119,10 @@ export function createLiveUi({ adb, open, dump, videoAt = () => undefined, now =
   async function read({ seen, waitMs = 0 } = {}) {
     if (now() < failedUntil) return slow();
     const mine = ++turn, end = now() + Math.min(WAIT_MAX_MS, Math.max(0, waitMs)), long = waitMs > AFTER_INPUT_MS;
-    checkedAt = 0;
     clearTimeout(idle);
-    let last, checked = false, same = 0, changed = 0, failing = 0;
+    if (now() - busyAt < PAUSE_MS) await sleep(ROOM_MS);
+    checkedAt = 0;
+    let last, checked = false, same = 0, changed = 0, failing = 0, busySince = 0;
     try {
       for (;;) {
         while (checked && long && current === seen && !active() && mine === turn && now() < end) await sleep(FAST_MS);
@@ -125,7 +131,13 @@ export function createLiveUi({ adb, open, dump, videoAt = () => undefined, now =
         try { tree = await once(); }
         catch (error) {
           if (error instanceof UiError) throw error;
-          if (error?.busy) { pausedUntil = now() + PAUSE_MS; throw busy(); }
+          if (error?.busy) {
+            busySince ||= now();
+            busyAt = now();
+            if (now() - busySince < BUSY_MS) { await sleep(BUSY_RETRY_MS); continue; }
+            pausedUntil = now() + PAUSE_MS;
+            throw busy();
+          }
           if (session?.closed) continue; // connected() answers "busy".
           // The reader did not start, or a read failed during a window change or a hold.
           failing ||= now();
@@ -138,7 +150,7 @@ export function createLiveUi({ adb, open, dump, videoAt = () => undefined, now =
           await sleep(FAST_MS);
           continue;
         }
-        failing = 0; checked = true;
+        failing = busySince = 0; checked = true;
         const time = now();
         if (tree.version !== last?.version) same = time;
         last = tree;

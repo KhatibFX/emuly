@@ -7,14 +7,14 @@ const screen = (text: string) => `<hierarchy rotation="0">${text && node(text)}<
 
 /** A phone with a clock that moves only in sleep(). `at(ms)` is the screen at that time. */
 function phone(at: (ms: number) => string) {
-  const state = { now: 1, services: "null", opened: 0, closed: 0, dumps: 0, failOpen: false, reads: 0, busy: false, videoAt: undefined as number | undefined, session: undefined as undefined | { closed: boolean } };
+  const state = { now: 1, services: "null", opened: 0, closed: 0, dumps: 0, failOpen: false, reads: 0, busyUntil: 0, videoAt: undefined as number | undefined, session: undefined as undefined | { closed: boolean } };
   const live = createLiveUi({ now: () => state.now, sleep: async (ms: number) => { state.now += ms; },
     adb: async () => `${state.services}\n`, videoAt: () => state.videoAt,
     dump: async () => { state.dumps++; return { package: "a", rotation: 0, count: 0, nodes: [], width: 100, height: 200 }; },
     open: async () => {
       if (state.failOpen) throw new Error("no helper");
       state.opened++;
-      const session = { closed: false, read: async () => { state.reads++; if (state.busy) throw Object.assign(new Error("busy"), { busy: true }); if (session.closed) throw new Error("stopped"); return { width: 100, height: 200, xml: screen(at(state.now)) }; },
+      const session = { closed: false, read: async () => { state.reads++; if (state.now < state.busyUntil) throw Object.assign(new Error("busy"), { busy: true }); if (session.closed) throw new Error("stopped"); return { width: 100, height: 200, xml: screen(at(state.now)) }; },
         close: async () => { session.closed = true; state.closed++; } };
       state.session = session;
       return session;
@@ -74,10 +74,32 @@ test("a still screen gets one read in a long wait, so another tool can connect; 
   assert.equal(state.reads, reads + 1);
   state.now = 12_000; state.videoAt = 12_000;
   assert.equal(text(await live.read({ seen: version, waitMs: 8000 })), "b");
-  state.busy = true;
+  state.busyUntil = Infinity;
   await assert.rejects(live.read(), { status: 503, reason: "busy" });
-  state.busy = false;
+  state.busyUntil = 0;
   await assert.rejects(live.read(), { status: 503, reason: "busy" });
+  assert.equal(state.dumps, 0);
+  await live.close();
+});
+
+test("a tool that holds UiAutomation for a moment does not stop the elements; one that keeps it does", async () => {
+  const { live, state } = phone(() => "a");
+  state.busyUntil = 600;
+  assert.equal(text(await live.read()), "a");
+  assert.ok(state.now < 1200, `took ${state.now} ms`);
+  const before = state.now;
+  assert.equal(text(await live.read()), "a");
+  assert.ok(state.now - before >= 1000, "the other tool gets room to connect again");
+  state.now += 15_000;
+  const start = state.now;
+  state.busyUntil = Infinity;
+  await assert.rejects(live.read(), { status: 503, reason: "busy" });
+  assert.ok(state.now - start < 1500, `took ${state.now - start} ms`);
+  const reads = state.reads;
+  await assert.rejects(live.read(), { status: 503, reason: "busy" });
+  assert.equal(state.reads, reads, "no new try during the pause");
+  state.busyUntil = 0; state.now += 15_000;
+  assert.equal(text(await live.read()), "a");
   assert.equal(state.dumps, 0);
   await live.close();
 });
