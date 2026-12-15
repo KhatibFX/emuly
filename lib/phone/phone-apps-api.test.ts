@@ -253,6 +253,18 @@ test("an uppercase UUID key (uuidgen on macOS) reaches the runner in lowercase",
   assert.deepEqual(keys, [key.toLowerCase(), key.toLowerCase()]);
 });
 
+test("uppercase SHA-256 values (Get-FileHash in PowerShell) reach the runner in lowercase", async () => {
+  const seen: unknown[] = [];
+  const api = createPhoneAppsApi({ user: async () => ({ id: 74 }), phone: () => ({ state: "running", android_state: "ready" }),
+    runner: async (_user, _id, _path, options) => { seen.push(options.json?.sha256 ?? options.digest); return Response.json({ error: "x", errorCode: "not_found" }, { status: 404 }); } });
+  const key = "11111111-1111-4111-8111-111111111111", sha256 = "AB".repeat(32);
+  await api(request("POST", JSON.stringify({ source: "upload", key, filename: "a.apk", totalBytes: 3, sha256 })), "one", ["app-installs"]);
+  await api(request("POST", JSON.stringify({ key, url: "https://example.com/a.json", dest: "/sdcard/Download/a.json", sha256 })), "one", ["file-fetches"]);
+  await api(new Request("https://emuly.test/upload", { method: "PUT", body: "abc", headers: { origin: "https://emuly.test", "content-type": "application/octet-stream",
+    "x-upload-offset": "0", "x-chunk-sha256": sha256 } }), "one", ["app-installs", key, "content"]);
+  assert.deepEqual(seen, Array(3).fill(sha256.toLowerCase()));
+});
+
 test("the two-install limit tells the agent to check installs on its other phones, not to wait for a phone", async () => {
   const api = createPhoneAppsApi({ user: async () => ({ id: 73 }), phone: () => ({ state: "running", android_state: "ready" }),
     runner: async () => { assert.fail("a refused install must not reach the runner"); },

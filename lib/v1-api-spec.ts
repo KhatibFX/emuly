@@ -122,7 +122,7 @@ export const V1_API_SPEC: readonly RouteSpec[] = [
   { method: "POST", path: "/v1/phones/{id}/adb/upload", auth: "key", summary: "Run install, install-multiple or push with files from this computer (@file0, @file1).",
     // JSON, not multipart: the reply is a one-time ticket; the bytes then go straight to the phone.
     body: [{ name: "args", type: "array", required: true, note: "For example [\"push\",\"@file0\",\"/sdcard/Download/x.zip\"]." },
-      { name: "files", type: "array", required: true, note: "List of {name, size, sha256}: size in bytes, sha256 as 64 lowercase hex characters." },
+      { name: "files", type: "array", required: true, note: "List of {name, size, sha256}: size in bytes, sha256 as 64 hex characters." },
       { name: "timeout_s", type: "integer", note: "Default 30." }],
     reply: { url: "https://...", method: "PUT", headers: {}, expires_at: "2026-12-06T10:00:00.000Z" },
     errors: ["invalid_input", "upload_too_large", "phone_not_ready"], docs: APPS },
@@ -203,7 +203,7 @@ export const V1_API_SPEC: readonly RouteSpec[] = [
     body: [{ name: "source", type: "string", required: true, values: ["url", "upload"] }, UUID_KEY,
       { name: "url", type: "string", note: "source url: a direct HTTPS link to the APK." },
       { name: "filename", type: "string", note: "source upload." }, { name: "totalBytes", type: "integer", note: "source upload." },
-      { name: "sha256", type: "string", note: "source upload: 64 lowercase hex characters." },
+      { name: "sha256", type: "string", note: "source upload: 64 hex characters." },
       { name: "allowDowngrade", type: "boolean", note: "Install an older version over a newer one (adb install -d). Default false." }],
     query: [{ name: "direct", type: "string", values: ["1"], note: "source upload: also return a direct chunk ticket, for PUTs straight to the phone." }],
     example: { source: "url", key: "6f1c2d1e-8a7b-4c4d-9e2f-0a1b2c3d4e5f", url: "https://example.com/app.apk" }, docs: APPS },

@@ -111,7 +111,7 @@ Direct chunks, URL installs and `emuly dev` do not count. Over the limit, the re
   (lowercase SHA-256 of that chunk). Finish with
   `POST /v1/phones/<id>/app-installs/<operation-id>/complete`.
 
-Poll the operation until its `stage` is `succeeded`, `failed`, `cancelled` or `interrupted`.
+Poll the operation until its `stage` is `succeeded`, `failed`, `cancelled`, `expired` or `interrupted`.
 
 The operation also has `serverUrls` after validation: local server URLs inside the APK, such as
 `http://localhost:3000`. If it is not empty, follow `references/tasks/local-servers.md` before the
@@ -139,7 +139,7 @@ Otherwise send 4 MiB chunks with
 `content-type: application/octet-stream`, `x-upload-offset` and `x-chunk-sha256`
 (lowercase SHA-256 of that chunk). Finish with
 `POST /v1/phones/<id>/app-installs/<operation-id>/complete`, then poll the operation
-until its `stage` is `succeeded`, `failed`, `cancelled` or `interrupted`.
+until its `stage` is `succeeded`, `failed`, `cancelled`, `expired` or `interrupted`.
 
 This script works on Linux and macOS:
 

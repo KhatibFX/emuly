@@ -34,6 +34,9 @@ function uuidKey(value: unknown): string {
   return key;
 }
 
+/** PowerShell's Get-FileHash prints uppercase. One form here, because the runner compares hashes as text. */
+const lowerHash = (value: unknown): unknown => typeof value === "string" ? value.toLowerCase() : value;
+
 /** A body that works for one POST route. The key is new each time, so a copied example never meets an old job. */
 function exampleBody(route: string, source: unknown): Record<string, unknown> | undefined {
   if (route === "apps/open") return { packageId: "com.example.app" };
@@ -69,7 +72,7 @@ async function readBounded(request: Request, limit: number) {
  */
 function fileFetchInput(input: unknown): Record<string, unknown> & { host: string } {
   if (!input || typeof input !== "object" || Array.isArray(input)) bad(400, "Send JSON {key, url, dest}.");
-  const value = input as Record<string, unknown>;
+  const value: Record<string, unknown> = { ...input, sha256: lowerHash((input as Record<string, unknown>).sha256) };
   const key = uuidKey(value.key);
   if (typeof value.url !== "string" || value.url.length > 4096) bad(400, "Enter a direct HTTPS download URL.", { field: "url" });
   let url: URL;
@@ -78,7 +81,7 @@ function fileFetchInput(input: unknown): Record<string, unknown> & { host: strin
   if (typeof value.dest !== "string" || value.dest.length > 255 || !/^\/(?:sdcard|data\/local\/tmp)\/[A-Za-z0-9._/-]+$/.test(value.dest)
     || value.dest.split("/").some(part => part === ".." || part === ".") || value.dest.includes("//") || value.dest.endsWith("/"))
     bad(400, "dest must be a file path under /sdcard/ or /data/local/tmp/ with letters, digits, '.', '_', '-' and '/' only.", { field: "dest" });
-  if (value.sha256 !== undefined && (typeof value.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(value.sha256))) bad(400, "sha256 must be 64 lowercase hex characters.", { field: "sha256" });
+  if (value.sha256 !== undefined && (typeof value.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(value.sha256))) bad(400, "sha256 must be 64 hex characters.", { field: "sha256" });
   if (value.overwrite !== undefined && typeof value.overwrite !== "boolean") bad(400, "overwrite must be true or false.", { field: "overwrite" });
   // Only these fields reach the runner. The caller logs `host` and does not send it.
   return { key, url: value.url, dest: value.dest, ...(value.sha256 ? { sha256: value.sha256 } : {}),
@@ -159,7 +162,7 @@ export function createPhoneAppsApi({ user, phone, runner, upgrade, sharedAdmissi
         if ((global.__appTransfers ?? 0) >= 6) bad(429, "Uploads are busy. Retry this chunk shortly.");
         global.__appTransfers = (global.__appTransfers ?? 0) + 1; transfer = true;
         options.offset = Number(request.headers.get("x-upload-offset"));
-        options.digest = request.headers.get("x-chunk-sha256") ?? "";
+        options.digest = (request.headers.get("x-chunk-sha256") ?? "").toLowerCase();
         if (!/^\d+$/.test(request.headers.get("x-upload-offset") ?? "") || !Number.isSafeInteger(options.offset) || !/^[a-f0-9]{64}$/.test(options.digest)) bad(400, "Invalid upload offset or digest.");
         // Only relay APK chunks count against the daily limit. Refuse before reading, so Vercel takes no more bytes.
         const allowance = await relay?.allowance(identity.id);
@@ -196,6 +199,7 @@ export function createPhoneAppsApi({ user, phone, runner, upgrade, sharedAdmissi
         } else {
           if (!["url", "upload"].includes(input.source)) bad(400, "source must be url or upload.", { field: "source", allowed: ["url", "upload"] });
           input.key = uuidKey(input.key);
+          input.sha256 = lowerHash(input.sha256);
           if (input.source === "upload" && (!Number.isSafeInteger(input.totalBytes) || input.totalBytes < 1 || input.totalBytes > APK_MAX_BYTES)) {
             bad(400, "totalBytes must be the APK size in bytes, up to 1 GiB.", { field: "totalBytes" });
           }
@@ -218,7 +222,7 @@ export function createPhoneAppsApi({ user, phone, runner, upgrade, sharedAdmissi
           admission.set(admissionId, { userId: identity.id, key: input.key, expires: Date.now() + 1_800_000 });
           }
           if (input.sha256 !== undefined && (input.source !== "upload" || typeof input.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(input.sha256))) {
-            bad(400, "sha256 must be the lowercase SHA-256 of the APK, for an upload only.", { field: "sha256" });
+            bad(400, "sha256 must be the SHA-256 of the APK in hex, for an upload only.", { field: "sha256" });
           }
           if (input.allowDowngrade !== undefined && typeof input.allowDowngrade !== "boolean") bad(400, "allowDowngrade must be true or false.", { field: "allowDowngrade" });
           const downgrade = input.allowDowngrade === true ? { allowDowngrade: true } : {};

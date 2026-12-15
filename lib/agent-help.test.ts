@@ -174,6 +174,7 @@ test("runner codes get a next step where one helps", () => {
   for (const stage of (downloading.fix as any).repeat_until.stage) assert.equal(installFinished(stage), true);
   assert.deepEqual(downloading.cancel, { method: "POST", path: `${job}/cancel` });
   assertRoute(downloading.fix as never); assertRoute(downloading.cancel as never);
+  assert.deepEqual(blocked({ stage: "uploading", canCancel: true }).fix, { method: "GET", path: job }, "an abandoned upload never ends by a wait");
   assert.equal(blocked({ stage: "installing", canCancel: false }).cancel, undefined);
   // A missing setup tool: stop, wait for stopped, start, wait for ready.
   const restart = addAgentHelp({ error: "ffmpeg_missing", message: "x" }, ctx(503, "/v1/phones/p-1/recording/grid", curl)).fix as Record<string, any>;
@@ -202,7 +203,7 @@ test("failed install and file fetch jobs in 200 replies get docs; other jobs and
 
 test("a failed install says the next step; a file fetch does not get install steps", () => {
   const page = addJobHelp({ stage: "failed", errorCode: "web_page", hint: "Call complete now", message: "m" }, BASE, JOBS);
-  assert.match(String(page.hint), /upload it with `emuly install/, "the stale cached-APK hint is replaced");
+  assert.match(String(page.hint), /node ~\/\.config\/emuly\/emuly\.mjs install p-1 app\.apk/, "the stale cached-APK hint is replaced");
   assert.equal(page.message, "m");
   const unsure = addJobHelp({ operations: [{ stage: "interrupted", errorCode: "uncertain_outcome" }] }, BASE, JOBS);
   assert.deepEqual((unsure.operations as Record<string, unknown>[])[0]!.fix, { method: "GET", path: "/v1/phones/p-1/apps" });
@@ -211,4 +212,29 @@ test("a failed install says the next step; a file fetch does not get install ste
   assertRoute(tools.fix as never);
   const fetched = addJobHelp({ stage: "failed", error_code: "download_failed" }, BASE, "/v1/phones/p-1/file-fetches/j");
   assert.equal(fetched.hint, undefined);
+});
+
+test("installs that end with no code get a next step from their stage, and lose the cached-APK hint", () => {
+  const ended = (stage: string) => addJobHelp({ stage, hint: "Call complete now", message: "m" }, BASE, JOBS);
+  assert.deepEqual(ended("interrupted").fix, { method: "GET", path: "/v1/phones/p-1/apps" });
+  for (const stage of ["cancelled", "expired", "interrupted"]) assert.doesNotMatch(String(ended(stage).hint), /Call complete/, stage);
+  assert.equal(ended("uploading").hint, "Call complete now");
+  assert.equal(ended("succeeded").hint, "Call complete now");
+});
+
+test("storage_full asks about apps only when Android storage is full, not the codespace disk", () => {
+  const full = (message: string) => addJobHelp({ stage: "failed", errorCode: "storage_full", message }, BASE, JOBS);
+  const disk = full("The phone needs more free disk space before installation.");
+  assert.match(String(disk.hint), /Do not uninstall apps/);
+  assert.deepEqual(disk.fix, { method: "GET", path: "/v1/phones/p-1" });
+  assert.match(String(full("The phone does not have enough free storage.").hint), /which ones to uninstall/);
+});
+
+test("every install hint is complete and fits the dashboard's 512 characters", async () => {
+  const { ERROR_CODES } = await import("./error-codes.ts");
+  for (const errorCode of ERROR_CODES) {
+    const { hint } = addJobHelp({ stage: "failed", errorCode }, BASE, `/v1/phones/phone-${"a".repeat(30)}/app-installs`, "powershell");
+    if (hint === undefined) continue;
+    assert.ok(String(hint).length <= 512, errorCode); assert.doesNotMatch(String(hint), /\{upload\}/, errorCode);
+  }
 });

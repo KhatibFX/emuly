@@ -213,8 +213,9 @@ The chunk offset is not the next byte. Read the installation (`fix`) and send fr
 
 ## operation_active
 Another install or file fetch runs on this phone. Read it (`fix`), then wait for it or cancel it.
-For an install, `active` has its `id`, `filename`, `stage`, `bytesReceived` and `totalBytes`. Repeat `fix` until
-`stage` is one of the values in `repeat_until`, then send your request again. `cancel` is the call that stops it.
+For an install, `active` has its `id`, `filename`, `stage`, `bytesReceived` and `totalBytes`. If `fix` has
+`repeat_until`, repeat it until `stage` is one of those values, then send your request again. An upload (`uploading`)
+waits for its chunks: send the rest, or cancel it. `cancel` is the call that stops it.
 Use `cancel` only if you started that install or the user agrees. An older phone runner sends no `active`.
 
 ## output_too_large
@@ -282,7 +283,8 @@ This is a split APK set. Use a standalone or universal APK.
 The upload area is full. Wait for other uploads to finish, or cancel old ones.
 
 ## storage_full
-The phone has no free storage. Ask the user before you delete apps or files. Then read `GET /v1/phones/:id`. If it has `storage.state` `"old"`, the phone uses an older, larger codespace image: tell the user, and offer to make a new phone. Ask before you delete the old one.
+The phone has no free storage. If `message` says "free disk space", the codespace disk is full and uninstalling apps
+does not help. Ask the user before you delete apps or files. Then read `GET /v1/phones/:id`. If it has `storage.state` `"old"`, the phone uses an older, larger codespace image: tell the user, and offer to make a new phone. Ask before you delete the old one.
 
 ## talkback_failed
 A TalkBack step failed on the phone. Send the same step again. If it fails twice, send `{"action":"off"}`, then `{"action":"on"}`.
@@ -349,4 +351,5 @@ The APK is older than the installed app. Send `allowDowngrade: true` to keep the
 
 ## web_page
 The install link returned a web page, such as a store page, not an APK. Do not send the same link again.
-Download the APK file, then upload it: `emuly install <phone> app.apk`. Or send the direct HTTPS link of the APK file.
+Download the APK file, then upload it: `node emuly.mjs install <phone> app.apk`. Or send the direct HTTPS link of the
+APK file. A direct link that is expired or needs a login can give this error too: get a new link.
