@@ -207,7 +207,7 @@ export const V1_API_SPEC: readonly RouteSpec[] = [
       { name: "allowDowngrade", type: "boolean", note: "Install an older version over a newer one (adb install -d). Default false." }],
     query: [{ name: "direct", type: "string", values: ["1"], note: "source upload: also return a direct chunk ticket, for PUTs straight to the phone." }],
     example: { source: "url", key: "6f1c2d1e-8a7b-4c4d-9e2f-0a1b2c3d4e5f", url: "https://example.com/app.apk" }, docs: APPS },
-  { method: "GET", path: "/v1/phones/{id}/app-installs/{operationId}", auth: "key", summary: "One install job. Poll until stage is done, failed or cancelled.",
+  { method: "GET", path: "/v1/phones/{id}/app-installs/{operationId}", auth: "key", summary: "One install job. Poll until stage is succeeded, failed, cancelled, expired or interrupted.",
     query: [{ name: "direct", type: "string", values: ["1"], note: "Also return a direct upload ticket." }], docs: APPS },
   { method: "PUT", path: "/v1/phones/{id}/app-installs/{operationId}/content", auth: "key", summary: "Upload one chunk (4 MiB) of the APK through the Emuly relay. It has a daily limit per account (500 MB by default); over it, 429 relay_quota_exceeded names the direct upload.", consumes: "application/octet-stream", docs: APPS },
   { method: "POST", path: "/v1/phones/{id}/app-installs/{operationId}/complete", auth: "key", summary: "Finish an upload and start the install.", docs: APPS },
