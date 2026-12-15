@@ -478,7 +478,7 @@ function screenshot() {
 // GET /ui (ui-tree.mjs): the UI tree as JSON, with retries for "null root node".
 const ui = createUiReader({ adb, adbDumping: () => adbDumps > 0 });
 // GET /ui?live=1 (ui-live.mjs): the same tree for the phone page, fast, while an agent watches the live screen.
-const liveUi = createLiveUi({ adb, videoAt: () => scrcpy.lastChangeAt(), dump: () => ui.read(), open: () => openUiSession({ adb, ADB, SERIAL }) });
+const liveUi = createLiveUi({ adb, videoAt: () => scrcpy.lastChangeAt(), dump: () => ui.read({ keyboard: true }), open: () => openUiSession({ adb, ADB, SERIAL }) });
 // POST /talkback (talkback.mjs): TalkBack gestures through the emulator console.
 const talkback = createTalkback({ adb, adbPath: ADB, espeakApk: join(ROOT, "runner", "espeak-ng.apk"), piperApk: join(ROOT, "runner", "piper-tts.apk"), screenChanged: () => screenChanged(),
   // recorder is made later in this file; a line comes only after a TalkBack step, so it exists then.

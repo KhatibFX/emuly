@@ -109,6 +109,14 @@ test("without the reader, the slow dump gives the tree", async () => {
   state.failOpen = true;
   assert.equal((await live.read()).slow, true);
   assert.equal(state.dumps, 1);
+  state.now += 5_000;
+  assert.equal((await live.read()).slow, true, "it fails again, so the next try is later");
+  state.failOpen = false;
+  state.now += 5_000;
+  assert.equal((await live.read()).slow, true);
+  state.now += 5_000;
+  assert.equal(text(await live.read()), "a");
+  await live.close();
 });
 
 test("adb calls that need UiAutomation close the reader first", () => {

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createUiReader, parseUi } from "../../phone/runner/ui-tree.mjs";
+import { createUiReader, keyboardArea, parseUi } from "../../phone/runner/ui-tree.mjs";
 
 const XML = `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0">
 <node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.example" content-desc="" clickable="false" enabled="true" bounds="[0,0][1080,2400]">
@@ -87,4 +87,19 @@ test("an open keyboard hides what is behind it, and its keys come last", () => {
   assert.equal(read("").length, 4, "with no keyboard, nothing is hidden");
   assert.deepEqual(read(keyboard("[300,1000][720,1440]")).slice(0, 3), [["Home", 0, 0, 720, 1440], ["Clock", 20, 100, 700, 200], ["Got it", 518, 843, 652, 939]],
     "a floating keyboard covers only the boxes under it");
+});
+
+test("the slow dump leaves out what the open keyboard covers, and gives nothing when its place is unknown", async () => {
+  const node = (bounds: string, text: string) => `<node text="${text}" class="android.view.View" package="app" clickable="true" enabled="true" bounds="${bounds}" />`;
+  const xml = `<hierarchy rotation="0">${node("[20,200][156,388]", "Maps")}${node("[20,1060][700,1172]", "Search on Maps")}</hierarchy>`;
+  // The lines of `dumpsys window windows` on Android 16, 16 Dec 2026.
+  const windows = (region: string, visible = true) => `WINDOW MANAGER WINDOWS\n  Window #5 Window{a1 u0 StatusBar}:\n    touchable region=SkRegion((0,0,720,48))\n    isVisible=true\n`
+    + `  Window #6 Window{7ffc5f1 u0 InputMethod}:\n    touchable region=${region}\n    isOnScreen=${visible}\n    isVisible=${visible}\n  Window #7 Window{b2 u0 Launcher}:\n    isVisible=true\n`;
+  const read = async (dumpsys: () => string, options = { keyboard: true }) => (await createUiReader({ sleep: async () => {},
+    adb: async (args: string[]) => args[1] === "wm" ? "" : args[1]?.startsWith("dumpsys") ? dumpsys() : xml }).read(options)).nodes.map((n: { text?: string }) => n.text);
+  assert.deepEqual(await read(() => windows("SkRegion((0,890,720,1440))")), ["Maps"]);
+  assert.deepEqual(await read(() => windows("SkRegion((40,1392,680,1440))", false)), ["Maps", "Search on Maps"], "a hidden keyboard covers nothing");
+  for (const unknown of [() => "", () => windows("changed"), () => { throw new Error("offline"); }]) await assert.rejects(read(unknown), { status: 503, reason: "keyboard" });
+  assert.deepEqual(keyboardArea(windows("SkRegion((0,900,300,1400)(400,890,720,1440))")), [0, 890, 720, 1440]);
+  assert.equal(keyboardArea(windows("SkRegion()")), null);
 });

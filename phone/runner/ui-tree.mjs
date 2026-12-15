@@ -37,6 +37,7 @@ const REASON_TEXT = {
   busy: "another tool holds UiAutomation",
   timeout: "uiautomator timed out",
   no_tree: "uiautomator returned no UI tree",
+  keyboard: "Android did not say where the keyboard is",
 };
 
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'" };
@@ -84,22 +85,38 @@ function outsideKeyboard([left, top, right, bottom], [kLeft, kTop, kRight, kBott
 }
 
 /**
+ * The area of the open keyboard from `dumpsys window windows`, null when none is open, or undefined when the
+ * output does not say. Do not use mInputShown: it can be true with no keyboard on the screen.
+ */
+export function keyboardArea(output) {
+  const windows = String(output).split(/^ *Window #\d+ /m).slice(1);
+  if (!windows.length) return undefined;
+  const open = windows.find(text => /^Window\{\S+ \S+ InputMethod\}/.test(text) && !/^ *isVisible=false/m.test(text));
+  if (!open) return null;
+  const region = /^ *touchable region=SkRegion\((.*)\)\s*$/m.exec(open)?.[1];
+  if (region === undefined) return undefined;
+  const boxes = [...region.matchAll(/\((-?\d+),(-?\d+),(-?\d+),(-?\d+)\)/g)].map(match => match.slice(1).map(Number));
+  if (!boxes.length) return region ? undefined : null;
+  return [0, 1, 2, 3].map(side => Math[side < 2 ? "min" : "max"](...boxes.map(box => box[side])));
+}
+
+/**
  * The nodes of an open keyboard come last, so they are on top of the app.
  * @param {string} xml the output of `uiautomator dump`, or of UiReader.java, which adds <keyboard bounds="...">
- * @param {{ all?: boolean }} options
+ * @param {{ all?: boolean, keyboard?: number[] | null }} options keyboard: its area, when the XML does not have it
  */
-export function parseUi(xml, { all = false } = {}) {
+export function parseUi(xml, { all = false, keyboard: area } = {}) {
   const start = xml.indexOf("<hierarchy");
   if (start < 0) return null;
   const rotation = Number(attributes(xml.slice(start, xml.indexOf(">", start)))?.rotation ?? 0);
   const nodes = [];
   const keysAt = xml.indexOf("<keyboard ", start);
-  const keyboard = keysAt < 0 ? undefined : boundsOf(attributes(xml.slice(keysAt, xml.indexOf(">", keysAt))).bounds);
+  const keyboard = keysAt < 0 ? area : boundsOf(attributes(xml.slice(keysAt, xml.indexOf(">", keysAt))).bounds);
   let packageName = null, key;
   for (const match of xml.slice(start).matchAll(/<node\b[^>]*>/g)) {
     const a = attributes(match[0]);
     let bounds = boundsOf(a.bounds);
-    const inKeyboard = keyboard !== undefined && start + match.index > keysAt;
+    const inKeyboard = keysAt >= 0 && keyboard && start + match.index > keysAt;
     if (bounds && keyboard && !inKeyboard) bounds = outsideKeyboard(bounds, keyboard);
     if (!bounds) continue;
     packageName ??= a.package || null;
@@ -146,7 +163,13 @@ export function createUiReader({ adb, adbDumping = () => false, now = Date.now, 
     catch { return ""; } // The tree still works without the size.
   }
 
-  async function read({ all = false } = {}) {
+  async function keyboardNow() {
+    try { return keyboardArea(await adb(["shell", "dumpsys window windows"], { timeout: 5000 })); }
+    catch { return undefined; }
+  }
+
+  /** keyboard: leave out what the open keyboard covers. `uiautomator dump` does not know about it. */
+  async function read({ all = false, keyboard = false } = {}) {
     const started = now();
     const size = screenSize();
     let last = "", tries = 0, adbDump = false;
@@ -155,7 +178,14 @@ export function createUiReader({ adb, adbDumping = () => false, now = Date.now, 
       adbDump ||= adbDumping();
       last = await attempt();
       adbDump ||= adbDumping();
-      const tree = parseUi(last, { all });
+      let tree = parseUi(last, { all });
+      if (tree && keyboard) {
+        // Ask after the dump, which can take seconds: a tap meets the keyboard of now.
+        const area = await keyboardNow();
+        // No elements are better than one that presses a key.
+        if (area === undefined) throw new UiError(503, "ui_unavailable", `No UI tree: ${REASON_TEXT.keyboard}. Wait 1 s and retry.`, "keyboard");
+        if (area) tree = parseUi(last, { all, keyboard: area });
+      }
       if (tree) return { ...tree, ...displaySize(await size, tree.rotation), tries, ms: now() - started };
       const delay = delays[tries - 1];
       if (delay === undefined || now() - started + delay > budgetMs) break;

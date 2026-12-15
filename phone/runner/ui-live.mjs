@@ -21,8 +21,9 @@ const BUSY_MS = 1_000;
 const BUSY_RETRY_MS = 150;
 /** For PAUSE_MS after a short busy, wait this long before each read, so that the other tool can connect again. */
 const ROOM_MS = 1_000;
-/** After a failed start, use `uiautomator dump` for this long. */
-const FAILED_MS = 20_000;
+/** After a failed start, use `uiautomator dump` for this long. Each new failure doubles it, up to the maximum. */
+const FAILED_MS = 5_000;
+const FAILED_MAX_MS = 20_000;
 /** A phone that opens an app or turns has no window for a moment. Try again for this long. */
 const FAIL_MS = 3_000;
 /** A read waits this long for hold(work) to end. */
@@ -54,7 +55,7 @@ const versionOf = tree => createHash("sha256").update(JSON.stringify([tree.packa
  * @param {{ adb: Function, videoAt?: () => number | undefined, open: () => Promise<any>, dump: () => Promise<any>, now?: () => number, sleep?: (ms: number) => Promise<void> }} options
  */
 export function createLiveUi({ adb, open, dump, videoAt = () => undefined, now = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
-  let session, opening, idle, holds = 0, pausedUntil = 0, failedUntil = 0, busyAt = -Infinity, checkedAt = 0, turn = 0, current, currentAt = 0, readAt = 0;
+  let session, opening, idle, holds = 0, pausedUntil = 0, failedUntil = 0, failedFor = FAILED_MS, busyAt = -Infinity, checkedAt = 0, turn = 0, current, currentAt = 0, readAt = 0;
 
   /** Can the screen differ from the last read? Yes when a video frame came since then, or soon after a change. */
   const active = () => { const video = videoAt(); return video === undefined || video >= readAt || now() - currentAt < ACTIVE_MS; };
@@ -143,14 +144,15 @@ export function createLiveUi({ adb, open, dump, videoAt = () => undefined, now =
           failing ||= now();
           if (error?.start || now() - failing > FAIL_MS) {
             console.log(`[ui] live reader failed: ${String(error?.message ?? error).slice(0, 120)}`);
-            failedUntil = now() + FAILED_MS;
+            failedUntil = now() + failedFor;
+            failedFor = Math.min(FAILED_MAX_MS, failedFor * 2);
             await close();
             return await slow();
           }
           await sleep(FAST_MS);
           continue;
         }
-        failing = busySince = 0; checked = true;
+        failing = busySince = 0; checked = true; failedFor = FAILED_MS;
         const time = now();
         if (tree.version !== last?.version) same = time;
         last = tree;
