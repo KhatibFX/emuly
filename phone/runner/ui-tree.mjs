@@ -1,4 +1,5 @@
-// GET /ui: the screen's UI tree as short JSON, from `uiautomator dump`.
+// GET /ui: the screen's UI tree as short JSON. parseUi() makes it. createUiReader() is the slow way, with
+// `uiautomator dump`, for when the fast reader (ui-live.mjs) cannot run.
 //
 // The first dump after a screen change often fails with "null root node": the window is not
 // ready yet (an animation or an app start). dumpUi() retries a few times with short waits, so
@@ -132,9 +133,10 @@ export const wakeWeb = (adb, value = Date.now()) => adb(["shell", `settings put 
 /**
  * The nodes of an open keyboard come last, so they are on top of the app.
  * @param {string} xml the output of `uiautomator dump`, or of UiReader.java, which adds <keyboard bounds="...">
- * @param {{ all?: boolean, keyboard?: number[] | null }} options keyboard: its area, when the XML does not have it
+ * @param {{ all?: boolean, keyboard?: number[] | null, keys?: boolean }} options keyboard: its area, when the XML does not
+ * have it. keys: false leaves out its keys. all: every node, also behind the keyboard
  */
-export function parseUi(xml, { all = false, keyboard: area } = {}) {
+export function parseUi(xml, { all = false, keyboard: area, keys = true } = {}) {
   const start = xml.indexOf("<hierarchy");
   if (start < 0) return null;
   const rotation = Number(attributes(xml.slice(start, xml.indexOf(">", start)))?.rotation ?? 0);
@@ -146,7 +148,8 @@ export function parseUi(xml, { all = false, keyboard: area } = {}) {
     const a = attributes(match[0]);
     let bounds = boundsOf(a.bounds);
     const inKeyboard = keysAt >= 0 && keyboard && start + match.index > keysAt;
-    if (bounds && keyboard && !inKeyboard) bounds = outsideKeyboard(bounds, keyboard);
+    if (inKeyboard && !keys) break;
+    if (bounds && keyboard && !inKeyboard && !all) bounds = outsideKeyboard(bounds, keyboard);
     if (!bounds) continue;
     packageName ??= a.package || null;
     const flags = FLAGS.filter(([name]) => a[name] === "true").map(([, flag]) => flag);
@@ -228,12 +231,12 @@ export function createUiReader({ adb, adbDumping = () => false, now = Date.now, 
         }
       } else if (!woken && webEmpty(last)) { woken = true; await wake(); } // The next read finds it asleep.
       let tree = parseUi(last, { all });
-      if (tree && keyboard) {
+      if (tree && keyboard && !all) {
         // Ask after the dump, which can take seconds: a tap meets the keyboard of now.
         const area = await keyboardNow();
         // No elements are better than one that presses a key.
         if (area === undefined) throw new UiError(503, "ui_unavailable", `No UI tree: ${REASON_TEXT.keyboard}. Wait 1 s and retry.`, "keyboard");
-        if (area) tree = parseUi(last, { all, keyboard: area });
+        if (area) tree = parseUi(last, { keyboard: area });
       }
       if (tree) return { ...tree, ...displaySize(await size, tree.rotation), tries, ms: now() - started };
       const delay = delays[tries - 1];

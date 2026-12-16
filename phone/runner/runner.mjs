@@ -461,8 +461,8 @@ const SCREENSHOT_REUSE_MS = 1_000;
 let shot; // { epoch, at, png } or { epoch, pending }
 // Raised after each input: runner POST routes, /agent-device/ calls and browser input on scrcpy. A
 // capture from an older epoch may show the screen from before that input, so it is never shared after it.
-let screenEpoch = 0;
-const screenChanged = () => { screenEpoch++; };
+let screenEpoch = 0, inputAt = 0;
+const screenChanged = () => { screenEpoch++; inputAt = Date.now(); };
 function screenshot() {
   if (shot?.epoch !== screenEpoch) shot = undefined;
   if (shot?.pending) return shot.pending;
@@ -475,10 +475,10 @@ function screenshot() {
   return pending;
 }
 
-// GET /ui (ui-tree.mjs): the UI tree as JSON, with retries for "null root node".
+// The UI tree from `uiautomator dump` (ui-tree.mjs), for when the fast reader cannot run.
 const ui = createUiReader({ adb, adbDumping: () => adbDumps > 0 });
-// GET /ui?live=1 (ui-live.mjs): the same tree for the phone page, fast, while an agent watches the live screen.
-const liveUi = createLiveUi({ adb, videoAt: () => scrcpy.lastChangeAt(), dump: () => ui.read({ keyboard: true }), open: () => openUiSession({ adb, ADB, SERIAL }) });
+// GET /ui and GET /ui?live=1 (ui-live.mjs): the fast reader, for agents and for the phone page.
+const liveUi = createLiveUi({ adb, videoAt: () => scrcpy.lastChangeAt(), inputAt: () => inputAt, dump: options => ui.read({ ...options, keyboard: true }), open: () => openUiSession({ adb, ADB, SERIAL }) });
 // POST /talkback (talkback.mjs): TalkBack gestures through the emulator console.
 const talkback = createTalkback({ adb, adbPath: ADB, espeakApk: join(ROOT, "runner", "espeak-ng.apk"), piperApk: join(ROOT, "runner", "piper-tts.apk"), screenChanged: () => screenChanged(),
   // recorder is made later in this file; a line comes only after a TalkBack step, so it exists then.
@@ -705,7 +705,7 @@ const server = createServer(async (req, res) => {
       return res.end(jpeg);
     }
     if (req.method === "GET" && path === "/ui") {
-      if (url.searchParams.get("live") !== "1") return send(200, await liveUi.hold(() => ui.read({ all: url.searchParams.get("all") === "1" })));
+      if (url.searchParams.get("live") !== "1") return send(200, await liveUi.snapshot({ all: url.searchParams.get("all") === "1" }));
       return send(200, await liveUi.read({ seen: url.searchParams.get("seen") ?? undefined, waitMs: Number(url.searchParams.get("wait")) || 0 }));
     }
     // A smaller screenshot (?scale=0.5) costs the agent fewer image tokens. No scale: the full PNG.

@@ -87,6 +87,9 @@ test("an open keyboard hides what is behind it, and its keys come last", () => {
   assert.equal(read("").length, 4, "with no keyboard, nothing is hidden");
   assert.deepEqual(read(keyboard("[300,1000][720,1440]")).slice(0, 3), [["Home", 0, 0, 720, 1440], ["Clock", 20, 100, 700, 200], ["Got it", 518, 843, 652, 939]],
     "a floating keyboard covers only the boxes under it");
+  const count = (options: object) => parseUi(`<hierarchy rotation="0">${app}${keyboard("[0,890][720,1440]")}</hierarchy>`, options)!.count;
+  assert.equal(count({ keys: false }), 3, "GET /ui has no keys");
+  assert.equal(count({ keys: false, all: true }), 4, "all=1 has every node, also behind the keyboard");
 });
 
 test("the slow dump leaves out what the open keyboard covers, and gives nothing when its place is unknown", async () => {

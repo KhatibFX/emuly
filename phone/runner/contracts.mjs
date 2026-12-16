@@ -69,7 +69,7 @@ const TALKBACK_RATE = /** @type {const} */ ({ min: 0.5, max: 4 });
 const talkbackRatePercent = rate => typeof rate === "number" && rate >= TALKBACK_RATE.min && rate <= TALKBACK_RATE.max ? Math.round(rate * 100) : undefined;
 
 /** The runner reports this in /health. A server with another number updates the runner. */
-const RUNNER_VERSION = 93;
+const RUNNER_VERSION = 94;
 
 export { PORTS, RESERVED_PORTS, EMULATOR_SERIAL, runnerHost, FRAME, RELAY_CHUNK, CLOSE, FATAL_STATUSES,
   INLINE_MAX, APK_CHUNK_BYTES, INSTALL_FLAGS, RUNNER_VERSION, TALKBACK_ACTIONS, TALKBACK_RATE, talkbackRatePercent, isCodespaceName };

@@ -6,11 +6,11 @@ const node = (text: string, extra = "") => `<node index="0" ${extra} text="${tex
 const screen = (text: string) => `<hierarchy rotation="0">${text && node(text)}</hierarchy>`;
 
 /** A phone with a clock that moves only in sleep(). `at(ms)` is the screen at that time. */
-function phone(at: (ms: number) => string) {
-  const state = { now: 1, services: "null", opened: 0, closed: 0, dumps: 0, failOpen: false, reads: 0, busyUntil: 0, videoAt: undefined as number | undefined, session: undefined as undefined | { closed: boolean; read: () => Promise<{ width: number; height: number; xml: string }> } };
-  const live = createLiveUi({ now: () => state.now, sleep: async (ms: number) => { state.now += ms; },
+function phone(at: (ms: number) => string, more: { inputAt?: () => number } = {}) {
+  const state = { now: 1, services: "null", opened: 0, closed: 0, dumps: 0, dumpOptions: undefined as unknown, failOpen: false, reads: 0, busyUntil: 0, videoAt: undefined as number | undefined, session: undefined as undefined | { closed: boolean; read: () => Promise<{ width: number; height: number; xml: string }> } };
+  const live = createLiveUi({ ...more, now: () => state.now, sleep: async (ms: number) => { state.now += ms; },
     adb: async () => `${state.services}\n`, videoAt: () => state.videoAt,
-    dump: async () => { state.dumps++; return { package: "a", rotation: 0, count: 0, nodes: [], width: 100, height: 200 }; },
+    dump: async (options?: unknown) => { state.dumps++; state.dumpOptions = options; return { package: "a", rotation: 0, count: 0, nodes: [], width: 100, height: 200 }; },
     open: async () => {
       if (state.failOpen) throw new Error("no helper");
       state.opened++;
@@ -225,4 +225,50 @@ test("without the reader, the slow dump gives the tree", async () => {
 test("adb calls that need UiAutomation close the reader first", () => {
   for (const args of [["exec-out", "uiautomator", "dump"], ["shell", "am instrument -w a/b"], ["shell", "am", "instrument"], ["shell", "settings put secure enabled_accessibility_services x"]]) assert.equal(usesUiAutomation(args), true);
   assert.equal(usesUiAutomation(["shell", "input", "tap", "1", "2"]), false);
+});
+
+test("snapshot: an agent that reads at once after a tap gets the new screen, not the old one", async () => {
+  let inputAt = -Infinity;
+  const { live, state } = phone(ms => ms < 600 ? "old" : ms < 900 ? `moving ${ms}` : "new", { inputAt: () => inputAt });
+  inputAt = state.now;
+  assert.equal(text(await live.snapshot()), "new");
+  assert.ok(state.now < 1600, `took ${state.now} ms`);
+  const before = state.now;
+  assert.equal(text(await live.snapshot()), "new");
+  assert.ok(state.now - before < 700, "with no input, it only checks that the screen is still");
+  assert.deepEqual([state.opened, state.dumps], [1, 0]);
+  await live.close();
+});
+
+test("snapshot: a screen that never stops still gives a tree", async () => {
+  const { live, state } = phone(ms => `timer ${ms}`);
+  assert.match(text(await live.snapshot())!, /^timer/);
+  assert.ok(state.now < 3500, `took ${state.now} ms`);
+  await live.close();
+});
+
+test("snapshot: the slow dump answers when the reader fails, or when TalkBack or another tool needs UiAutomation", async () => {
+  const cases: [string, (state: ReturnType<typeof phone>["state"]) => void][] = [["reader", s => { s.failOpen = true; }], ["busy", s => { s.busyUntil = Infinity; }],
+    ["TalkBack", s => { s.services = "com.google.android.marvin.talkback/.TalkBackService"; }]];
+  for (const [name, set] of cases) {
+    const { live, state } = phone(() => "a");
+    set(state);
+    assert.equal((await live.snapshot({ all: true })).count, 0, name);
+    assert.deepEqual(state.dumpOptions, { all: true }, name);
+    assert.equal(state.opened, state.closed, `${name}: the reader is closed first`);
+    assert.ok(state.now < 2000, name);
+  }
+});
+
+test("snapshot: it waits while Chrome's empty web page is turned off and on, and not for a page that is really empty", async () => {
+  const filled = chrome(() => true, ({ now, wakes, wokenAt }) => wakes === 0 ? webView("") : now - wokenAt < 5000 && wakes === 1 ? webView("") : wakes === 1 ? "" : webView(button));
+  assert.match(JSON.stringify(await filled.live.snapshot()), /Start/);
+  assert.ok(filled.state.now < 8000, `took ${filled.state.now} ms`);
+  await filled.live.close();
+  const empty = chrome(() => true, () => webView(""));
+  for (let i = 0; i < 3; i++) await empty.live.snapshot();
+  const before = empty.state.now;
+  await empty.live.snapshot();
+  assert.ok(empty.state.now - before < 1000, `took ${empty.state.now - before} ms`);
+  await empty.live.close();
 });

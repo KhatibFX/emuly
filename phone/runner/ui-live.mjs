@@ -1,5 +1,7 @@
 // GET /ui?live=1: the elements for the phone page while an agent watches the live screen.
 //
+// snapshot() is the plain GET /ui for agents, with the same reader. It falls back to `uiautomator dump`.
+//
 // It keeps one UI reader open (ui-session.mjs) and answers when the screen changed and is still again.
 // `uiautomator dump` takes 2 s, and fails on a moving screen. This takes milliseconds.
 //
@@ -8,7 +10,7 @@
 //  - a still screen gets few reads in each wait: the video shows when it changes. After 0.3 s with no read, the reader
 //    leaves UiAutomation, and a tool that we do not know about (a direct adb connection) can use it;
 //  - when such a tool holds it longer than BUSY_MS, the page gets no elements for PAUSE_MS;
-//  - hold(work) closes it before TalkBack steps, `uiautomator`, `am instrument` and the plain GET /ui;
+//  - hold(work) closes it before TalkBack steps, `am instrument` and `uiautomator`;
 //  - pause() gives agent-device the connection for PAUSE_MS after its last call;
 //  - it does not open when an accessibility service is on.
 import { createHash } from "node:crypto";
@@ -58,6 +60,15 @@ const WAIT_MAX_MS = 8_000;
 /** A wait up to this long follows an input, so it reads fast. */
 const AFTER_INPUT_MS = 2_000;
 
+/** snapshot(): the screen is still after this long with no change. An agent has no older screen to compare with. */
+const SNAP_STILL_MS = 500;
+/** After an input, the old screen stays for a moment before the new one starts to open. */
+const SNAP_INPUT_MS = 1_000;
+/** Send a screen that never stops after this long. */
+const SNAP_MOVING_MS = 3_000;
+/** The longest snapshot: Chrome's web page can need two restarts. The phone link gives the runner 20 s. */
+const SNAP_MAX_MS = 14_000;
+
 /** An adb call that needs UiAutomation, or that changes accessibility services. */
 export const usesUiAutomation = args => args.some(arg => /\b(uiautomator|am instrument|instrument)\b|accessibility/.test(String(arg)));
 
@@ -69,9 +80,10 @@ const versionOf = tree => createHash("sha256").update(JSON.stringify([tree.packa
 /**
  * open() starts a UI reader (ui-session.mjs). dump() is the slow way (ui-tree.mjs).
  * videoAt() is the time of the last new picture in the video, or undefined when no video runs.
- * @param {{ adb: Function, videoAt?: () => number | undefined, open: () => Promise<any>, dump: () => Promise<any>, now?: () => number, sleep?: (ms: number) => Promise<void> }} options
+ * inputAt() is the time of the last tap, key or other input.
+ * @param {{ adb: Function, videoAt?: () => number | undefined, inputAt?: () => number, open: () => Promise<any>, dump: (options?: { all?: boolean }) => Promise<any>, now?: () => number, sleep?: (ms: number) => Promise<void> }} options
  */
-export function createLiveUi({ adb, open, dump, videoAt = () => undefined, now = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
+export function createLiveUi({ adb, open, dump, videoAt = () => undefined, inputAt = () => -Infinity, now = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
   let session, opening, idle, holds = 0, pausedUntil = 0, failedUntil = 0, failedFor = FAILED_MS, busyAt = -Infinity, checkedAt = 0, turn = 0, current, currentAt = 0, readAt = 0, gap = SLOW_MS, webGoneAt = 0, webWoken = false, webEmptyAt = 0, webRestartAt = -Infinity, webRestarts = 0;
 
   const restarting = () => now() - webRestartAt < WEB_RESTART_MS;
@@ -138,22 +150,31 @@ export function createLiveUi({ adb, open, dump, videoAt = () => undefined, now =
     return true;
   }
 
-  async function once() {
+  /** Chrome's web page is empty, and a restart can fill it. */
+  const webRepairing = () => webEmptyAt > 0 && (restarting() || webRestarts < WEB_RESTARTS);
+
+  /** One read, or null while Chrome's web page is missing. */
+  async function look(options) {
     await check();
     const reader = await connected();
     readAt = now();
     const { width, height, xml } = await reader.read();
     if (await webMissing(xml)) return null;
-    const tree = parseUi(xml);
+    const tree = parseUi(xml, options);
     if (!tree) throw new Error("No UI tree");
-    const full = { ...tree, width, height };
+    return { ...tree, width, height };
+  }
+
+  async function once() {
+    const full = await look();
+    if (!full) return null;
     const version = versionOf(full);
     if (version !== current) { current = version; currentAt = now(); gap = SLOW_MS; }
     return { ...full, version };
   }
 
   async function slow() {
-    const tree = await hold(dump);
+    const tree = await hold(() => dump());
     return { ...tree, version: versionOf(tree), slow: true };
   }
 
@@ -201,8 +222,7 @@ export function createLiveUi({ adb, open, dump, videoAt = () => undefined, now =
           failing ||= now();
           if (error?.start || now() - failing > FAIL_MS) {
             console.log(`[ui] live reader failed: ${String(error?.message ?? error).slice(0, 120)}`);
-            failedUntil = now() + failedFor;
-            failedFor = Math.min(FAILED_MAX_MS, failedFor * 2);
+            failed();
             await close();
             return await slow();
           }
@@ -222,9 +242,54 @@ export function createLiveUi({ adb, open, dump, videoAt = () => undefined, now =
         } else { changed = 0; if (time >= end || (long && mine !== turn)) return { version: tree.version, unchanged: true }; }
         if (changed || !long) await sleep(FAST_MS);
       }
-    } finally {
-      if (mine === turn) { clearTimeout(idle); idle = setTimeout(() => void close(), IDLE_CLOSE_MS); idle.unref?.(); }
+    } finally { if (mine === turn) closeLater(); }
+  }
+
+  /**
+   * The still screen now, for an agent. With `all`, every node, also behind the keyboard.
+   * @param {{ all?: boolean }} options
+   */
+  async function snapshot({ all = false } = {}) {
+    const started = now();
+    let last, version, same = 0, tries = 0, failing = 0;
+    const answer = () => ({ ...last, tries, ms: now() - started });
+    if (started >= failedUntil) {
+      clearTimeout(idle);
+      checkedAt = 0;
+      try {
+        while (now() - started < SNAP_MAX_MS) {
+          tries++;
+          let tree;
+          try { tree = await look({ all, keys: false }); failing = 0; failedFor = FAILED_MS; }
+          catch (error) {
+            if (error?.start) failed();
+            failing ||= now();
+            // Also when another tool holds UiAutomation: the dump below tries again, and says why it fails.
+            if (error instanceof UiError || error?.start || now() - failing > (error?.busy ? BUSY_MS : FAIL_MS)) break;
+            await sleep(error?.busy ? BUSY_RETRY_MS : FAST_MS);
+            continue;
+          }
+          const time = now();
+          if (tree) {
+            const next = versionOf(tree);
+            if (next !== version) { version = next; same = time; }
+            last = tree;
+            const still = tree.count && time - same >= SNAP_STILL_MS && time - inputAt() >= SNAP_INPUT_MS;
+            if (!webRepairing() && (still || time - started >= SNAP_MOVING_MS)) return answer();
+          }
+          await sleep(restarting() ? SLOW_MS : FAST_MS);
+        }
+        if (last) return answer();
+      } finally { closeLater(); }
     }
+    return hold(() => dump({ all }));
+  }
+
+  function closeLater() { clearTimeout(idle); idle = setTimeout(() => void close(), IDLE_CLOSE_MS); idle.unref?.(); }
+
+  function failed() {
+    failedUntil = now() + failedFor;
+    failedFor = Math.min(FAILED_MAX_MS, failedFor * 2);
   }
 
   /** Close the reader, and keep it closed until the work ends. */
@@ -234,7 +299,7 @@ export function createLiveUi({ adb, open, dump, videoAt = () => undefined, now =
     finally { holds--; }
   }
 
-  return { read, hold, close,
+  return { read, snapshot, hold, close,
     /** agent-device needs the connection too. Its call must wait for this promise. */
     async pause() { pausedUntil = now() + PAUSE_MS; if (session || opening) await close(); } };
 }
