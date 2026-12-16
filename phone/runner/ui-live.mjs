@@ -12,7 +12,7 @@
 //  - pause() gives agent-device the connection for PAUSE_MS after its last call;
 //  - it does not open when an accessibility service is on.
 import { createHash } from "node:crypto";
-import { UiError, parseUi } from "./ui-tree.mjs";
+import { UiError, parseUi, wakeWeb, webAsleep, webEmpty } from "./ui-tree.mjs";
 
 const IDLE_CLOSE_MS = 15_000;
 const PAUSE_MS = 15_000;
@@ -44,6 +44,15 @@ const QUIET_MS = 800;
 const CHECK_MS = 2_000;
 /** Keep reading this long after the last change: text can come after the picture. */
 const ACTIVE_MS = 2_000;
+/** Chrome's web page is missing (webAsleep). One that just opened comes by itself in this time. Else wake it. */
+const WEB_OPEN_MS = 600;
+/** When it does not come in this time, send the screen without it, and try again after WEB_RETRY_MS. */
+const WEB_WAIT_MS = 1_800;
+const WEB_RETRY_MS = 10_000;
+/** Chrome's web page has nothing in it for WEB_OPEN_MS (webEmpty). Chrome turns it off in this time, then wake it. */
+const WEB_RESTART_MS = 7_000;
+/** A page that is really empty looks the same, so stop after this many. */
+const WEB_RESTARTS = 3;
 /** Longest wait for a change. The phone link gives the runner 20 s. */
 const WAIT_MAX_MS = 8_000;
 /** A wait up to this long follows an input, so it reads fast. */
@@ -63,10 +72,12 @@ const versionOf = tree => createHash("sha256").update(JSON.stringify([tree.packa
  * @param {{ adb: Function, videoAt?: () => number | undefined, open: () => Promise<any>, dump: () => Promise<any>, now?: () => number, sleep?: (ms: number) => Promise<void> }} options
  */
 export function createLiveUi({ adb, open, dump, videoAt = () => undefined, now = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
-  let session, opening, idle, holds = 0, pausedUntil = 0, failedUntil = 0, failedFor = FAILED_MS, busyAt = -Infinity, checkedAt = 0, turn = 0, current, currentAt = 0, readAt = 0, gap = SLOW_MS;
+  let session, opening, idle, holds = 0, pausedUntil = 0, failedUntil = 0, failedFor = FAILED_MS, busyAt = -Infinity, checkedAt = 0, turn = 0, current, currentAt = 0, readAt = 0, gap = SLOW_MS, webGoneAt = 0, webWoken = false, webEmptyAt = 0, webRestartAt = -Infinity, webRestarts = 0;
+
+  const restarting = () => now() - webRestartAt < WEB_RESTART_MS;
 
   /** Can the screen differ from the last read? Yes when a video frame came since then, or soon after a change. */
-  const active = () => { const video = videoAt(); return video === undefined || video >= readAt || now() - currentAt < ACTIVE_MS; };
+  const active = () => { const video = videoAt(); return video === undefined || video >= readAt || now() - currentAt < ACTIVE_MS || restarting(); };
 
   async function close() {
     clearTimeout(idle);
@@ -102,11 +113,37 @@ export function createLiveUi({ adb, open, dump, videoAt = () => undefined, now =
     return session;
   }
 
+  /** True while a read must wait for Chrome's web page. */
+  async function webMissing(xml) {
+    if (!webAsleep(xml)) {
+      webGoneAt = 0;
+      if (!webEmpty(xml)) { webEmptyAt = webRestarts = 0; webRestartAt = -Infinity; return false; }
+      webEmptyAt ||= now();
+      if (now() - webEmptyAt >= WEB_OPEN_MS && !restarting() && webRestarts < WEB_RESTARTS) {
+        webRestarts++;
+        webRestartAt = now();
+        gap = SLOW_MS;
+        await wakeWeb(adb, now()).catch(() => {});
+      }
+      return false;
+    }
+    webEmptyAt = 0; webRestartAt = -Infinity;
+    if (!webGoneAt || now() - webGoneAt > WEB_RETRY_MS) { webGoneAt = now(); webWoken = false; }
+    const gone = now() - webGoneAt;
+    if (gone > WEB_WAIT_MS) return false;
+    if (gone >= WEB_OPEN_MS && !webWoken) {
+      webWoken = true;
+      await wakeWeb(adb, now()).catch(() => {}); // Then the page gets the screen with no web page, as before.
+    }
+    return true;
+  }
+
   async function once() {
     await check();
     const reader = await connected();
     readAt = now();
     const { width, height, xml } = await reader.read();
+    if (await webMissing(xml)) return null;
     const tree = parseUi(xml);
     if (!tree) throw new Error("No UI tree");
     const full = { ...tree, width, height };
@@ -132,13 +169,13 @@ export function createLiveUi({ adb, open, dump, videoAt = () => undefined, now =
     if (now() - busyAt < PAUSE_MS) await sleep(ROOM_MS);
     checkedAt = 0;
     if (!long) gap = SLOW_MS;
-    let last, checked = false, same = 0, changed = 0, failing = 0, busySince = 0;
+    let last, checked = false, same = 0, changed = 0, failing = 0, busySince = 0, noWeb = false;
     try {
       for (;;) {
-        if (checked && long && current === seen && !failing && !busySince) {
+        if (checked && long && current === seen && !failing && !busySince && !noWeb) {
           const from = now() + gap;
           let frame = videoAt(), frameAt = now(), fresh = false;
-          gap = Math.min(SLOW_MAX_MS, gap * 2);
+          gap = restarting() ? SLOW_MS : Math.min(SLOW_MAX_MS, gap * 2);
           const wait = () => current === seen && !fresh && (now() < from || !active());
           while (wait() && mine === turn && now() < end) {
             await sleep(FAST_MS);
@@ -172,7 +209,9 @@ export function createLiveUi({ adb, open, dump, videoAt = () => undefined, now =
           await sleep(FAST_MS);
           continue;
         }
-        failing = busySince = 0; checked = true; failedFor = FAILED_MS;
+        failing = busySince = 0; noWeb = !tree;
+        if (!tree) { await sleep(FAST_MS); continue; }
+        checked = true; failedFor = FAILED_MS;
         const time = now();
         if (tree.version !== last?.version) same = time;
         last = tree;

@@ -13,6 +13,12 @@
 export const UI_TRY_DELAYS_MS = [300, 700, 1200];
 // The phone link gives the runner 20 s. Stop retrying before that.
 export const UI_BUDGET_MS = 14_000;
+/** Chrome needs about 0.2 s to give its web page again. */
+const WEB_WAKE_MS = 500;
+/** Chrome turns an empty web page off this long after wakeWeb() (5 s, and some room). */
+const WEB_OFF_MS = 5_600;
+/** Do that inside one read only when the read is this young. */
+const WEB_RESTART_BEFORE_MS = 7_000;
 const DUMP_TIMEOUT_MS = 8_000;
 
 export class UiError extends Error {
@@ -101,6 +107,29 @@ export function keyboardArea(output) {
 }
 
 /**
+ * Did Chrome turn its web page off for accessibility? Then only its empty frame is left. Chrome does this 5 s after
+ * a page is shown again, because it does not count UiAutomation as an accessibility service, and reads do not
+ * turn it on again (seen in Chrome 133). A page that just opened looks the same for a moment.
+ * @param {string} xml
+ */
+export const webAsleep = xml => xml.includes(':id/compositor_view_holder"') && (xml.match(/<node\b[^>]*(?:\/>|><\/node>)/g) ?? [])
+  .some(tag => / resource-id=""/.test(tag) && / class="android\.widget\.FrameLayout"/.test(tag) && / content-desc="[^"]/.test(tag));
+
+/**
+ * Is Chrome's web page there, but with nothing in it? After a wakeWeb(), Chrome sometimes stays like this, also when
+ * the page has buttons. A second wakeWeb() makes Chrome turn the page off 5 s later, and the next one fills it.
+ * A page that is really empty looks the same.
+ * @param {string} xml
+ */
+export const webEmpty = xml => xml.includes(':id/compositor_view_holder"') && /<node\b[^>]* class="android\.webkit\.WebView"[^>]*(?:\/>|><\/node>)/.test(xml);
+
+/**
+ * Turn it on again: Chrome looks at its accessibility state when this setting changes. Android and the apps do
+ * not use its value (the real one is in the "secure" table). For a page that is not asleep, it starts the 5 s. One change and no delete after it, because the second change can also start the 5 s.
+ */
+export const wakeWeb = (adb, value = Date.now()) => adb(["shell", `settings put system touch_exploration_enabled ${value}`], { timeout: 5000 });
+
+/**
  * The nodes of an open keyboard come last, so they are on top of the app.
  * @param {string} xml the output of `uiautomator dump`, or of UiReader.java, which adds <keyboard bounds="...">
  * @param {{ all?: boolean, keyboard?: number[] | null }} options keyboard: its area, when the XML does not have it
@@ -168,16 +197,36 @@ export function createUiReader({ adb, adbDumping = () => false, now = Date.now, 
     catch { return undefined; }
   }
 
+  // When this fails, the tree has no web page.
+  const wake = () => wakeWeb(adb, now()).catch(() => {});
+
+  /** The dump after a wakeWeb(), or the old one when it fails. */
+  async function woke(old) {
+    await wake();
+    await sleep(WEB_WAKE_MS);
+    const again = await attempt();
+    return parseUi(again) ? again : old;
+  }
+
   /** keyboard: leave out what the open keyboard covers. `uiautomator dump` does not know about it. */
   async function read({ all = false, keyboard = false } = {}) {
     const started = now();
     const size = screenSize();
-    let last = "", tries = 0, adbDump = false;
+    let last = "", tries = 0, adbDump = false, woken = false;
     for (;;) {
       tries++;
       adbDump ||= adbDumping();
       last = await attempt();
       adbDump ||= adbDumping();
+      if (!woken && webAsleep(last)) {
+        woken = true;
+        last = await woke(last);
+        if (webEmpty(last) && now() - started < WEB_RESTART_BEFORE_MS) {
+          await wake();
+          await sleep(WEB_OFF_MS);
+          last = await woke(last);
+        }
+      } else if (!woken && webEmpty(last)) { woken = true; await wake(); } // The next read finds it asleep.
       let tree = parseUi(last, { all });
       if (tree && keyboard) {
         // Ask after the dump, which can take seconds: a tap meets the keyboard of now.

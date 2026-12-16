@@ -150,6 +150,63 @@ test("a tool that holds UiAutomation for a moment does not stop the elements; on
   await live.close();
 });
 
+// Chrome 133 turns its web page off 5 s after it is shown, and turns it on again when a setting changes.
+const web = (page: string) => `<hierarchy rotation="0"><node text="" resource-id="com.android.chrome:id/compositor_view_holder" class="android.widget.FrameLayout" package="com.android.chrome" content-desc="" bounds="[0,0][100,200]">`
+  + `<node text="" resource-id="" class="android.widget.FrameLayout" package="com.android.chrome" content-desc="Web View" bounds="[0,0][100,200]">${page}</node></node></hierarchy>`;
+const button = '<node text="Start" resource-id="" class="android.widget.Button" package="com.android.chrome" content-desc="" clickable="true" bounds="[0,0][50,50]"></node>';
+/** A phone whose web page is there as long as shown(wakes, ms) is true. */
+function chrome(shown: (wakes: number, ms: number) => boolean, page?: (state: { now: number; wakes: number; wokenAt: number }) => string) {
+  const state = { now: 1, wakes: 0, wokenAt: 0 };
+  const live = createLiveUi({ now: () => state.now, sleep: async (ms: number) => { state.now += ms; }, videoAt: () => 1, dump: async () => { throw new Error("dump"); },
+    adb: async (args: string[]) => { if (args[1]!.startsWith("settings put system touch_exploration_enabled")) { state.wakes++; state.wokenAt = state.now; } return "null\n"; },
+    open: async () => ({ closed: false, close: async () => {}, read: async () => ({ width: 100, height: 200, xml: web(page?.(state) ?? (shown(state.wakes, state.now) ? button : "")) }) }) });
+  return { live, state, hasButton: async (options = {}) => JSON.stringify(await live.read(options)).includes("Start") };
+}
+
+test("when Chrome turns its web page off, the reader turns it on again and never sends the empty page", async () => {
+  const { live, state } = chrome((wakes, ms) => ms < 5_000 || wakes > 0);
+  const { version } = await live.read();
+  for (let i = 0; i < 4; i++) assert.deepEqual(await live.read({ seen: version, waitMs: 8_000 }), { version, unchanged: true });
+  assert.equal(state.wakes, 1);
+  await live.close();
+});
+
+test("a web page that is still opening needs no wake, and one that stays empty does not stop the reads", async () => {
+  const opening = chrome((_, ms) => ms > 400);
+  assert.equal(await opening.hasButton(), true);
+  assert.equal(opening.state.wakes, 0);
+  await opening.live.close();
+  const empty = chrome(() => false);
+  assert.equal(await empty.hasButton(), false);
+  assert.ok(empty.state.now < 2_500, `took ${empty.state.now} ms`);
+  const before = empty.state.now;
+  assert.equal(await empty.hasButton(), false);
+  assert.ok(empty.state.now - before < 500, "the next read does not wait again");
+  assert.equal(empty.state.wakes, 1);
+  await empty.live.close();
+});
+
+const webView = (inside: string) => `<node text="T" resource-id="" class="android.webkit.WebView" package="com.android.chrome" content-desc="" bounds="[0,0][100,200]">${inside}</node>`;
+
+test("a web page that comes back empty is turned off and on again; a really empty page is not, again and again", async () => {
+  // The first wake gives an empty page. The second one makes Chrome turn it off 5 s later. The third one fills it.
+  const { live, state } = chrome(() => false, ({ now, wakes, wokenAt }) => [now < 3_000 ? webView(button) : "", webView(""), now - wokenAt < 5_000 ? webView("") : "", webView(button)][wakes]!);
+  let tree = await live.read(), start = 0;
+  for (let i = 0; i < 12; i++) {
+    const next = await live.read({ seen: tree.version, waitMs: 8_000 });
+    if (next.nodes) tree = next;
+    if (!start && JSON.stringify(tree.nodes).includes("Start") && state.wakes === 3) start = state.now;
+  }
+  assert.equal(state.wakes, 3);
+  assert.ok(start && start < 22_000, `back at ${start} ms`);
+  await live.close();
+  const blank = chrome(() => false, () => webView(""));
+  let { version } = await blank.live.read();
+  for (let i = 0; i < 12; i++) ({ version } = await blank.live.read({ seen: version, waitMs: 8_000 }));
+  assert.equal(blank.state.wakes, 3);
+  await blank.live.close();
+});
+
 test("without the reader, the slow dump gives the tree", async () => {
   const { live, state } = phone(() => "a");
   state.failOpen = true;

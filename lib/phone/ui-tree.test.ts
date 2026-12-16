@@ -103,3 +103,23 @@ test("the slow dump leaves out what the open keyboard covers, and gives nothing 
   assert.deepEqual(keyboardArea(windows("SkRegion((0,900,300,1400)(400,890,720,1440))")), [0, 890, 720, 1440]);
   assert.equal(keyboardArea(windows("SkRegion()")), null);
 });
+
+test("GET /ui turns Chrome's web page on again", async () => {
+  const web = (page: string) => `<hierarchy rotation="0"><node text="" resource-id="com.android.chrome:id/compositor_view_holder" class="android.widget.FrameLayout" package="com.android.chrome" content-desc="" bounds="[0,0][100,200]">`
+    + `<node text="" resource-id="" class="android.widget.FrameLayout" package="com.android.chrome" content-desc="Web View" bounds="[0,0][100,200]">${page}</node></node></hierarchy>`;
+  const run = async (...after: string[]) => {
+    let wakes = 0, dumps = 0;
+    const tree = await createUiReader({ sleep: async () => {}, adb: async (args: string[]) => {
+      if (args[1] === "wm") return "";
+      if (args[1]!.startsWith("settings put")) { wakes++; return ""; }
+      dumps++;
+      return web(wakes ? after[Math.min(wakes, after.length) - 1]! : "");
+    } }).read();
+    return { wakes, dumps, start: JSON.stringify(tree).includes("Start") };
+  };
+  assert.deepEqual(await run('<node text="Start" resource-id="" class="android.widget.Button" content-desc="" clickable="true" bounds="[0,0][50,50]" />'), { wakes: 1, dumps: 2, start: true });
+  assert.deepEqual(await run(""), { wakes: 1, dumps: 2, start: false });
+  const webView = (inside: string) => `<node text="T" resource-id="" class="android.webkit.WebView" content-desc="" bounds="[0,0][100,200]">${inside}</node>`;
+  const full = webView('<node text="Start" resource-id="" class="android.widget.Button" content-desc="" clickable="true" bounds="[0,0][50,50]" />');
+  assert.deepEqual(await run(webView(""), "", full), { wakes: 3, dumps: 3, start: true }, "it came back empty: off and on again");
+});
