@@ -7,7 +7,7 @@ const screen = (text: string) => `<hierarchy rotation="0">${text && node(text)}<
 
 /** A phone with a clock that moves only in sleep(). `at(ms)` is the screen at that time. */
 function phone(at: (ms: number) => string) {
-  const state = { now: 1, services: "null", opened: 0, closed: 0, dumps: 0, failOpen: false, reads: 0, busyUntil: 0, videoAt: undefined as number | undefined, session: undefined as undefined | { closed: boolean } };
+  const state = { now: 1, services: "null", opened: 0, closed: 0, dumps: 0, failOpen: false, reads: 0, busyUntil: 0, videoAt: undefined as number | undefined, session: undefined as undefined | { closed: boolean; read: () => Promise<{ width: number; height: number; xml: string }> } };
   const live = createLiveUi({ now: () => state.now, sleep: async (ms: number) => { state.now += ms; },
     adb: async () => `${state.services}\n`, videoAt: () => state.videoAt,
     dump: async () => { state.dumps++; return { package: "a", rotation: 0, count: 0, nodes: [], width: 100, height: 200 }; },
@@ -78,6 +78,52 @@ test("a still screen gets one read in a long wait, so another tool can connect; 
   await assert.rejects(live.read(), { status: 503, reason: "busy" });
   state.busyUntil = 0;
   await assert.rejects(live.read(), { status: 503, reason: "busy" });
+  assert.equal(state.dumps, 0);
+  await live.close();
+});
+
+test("video frames of the same picture do not keep the reader busy; a change or an input makes it fast again", async () => {
+  let shown = "a";
+  const { live, state } = phone(() => shown);
+  // Each read makes frames, as on a real phone. Infinity: there is always a newer frame than the last read.
+  state.videoAt = Infinity;
+  const { version } = await live.read();
+  const readsIn = async (waits: number) => { const from = state.reads; for (let i = 0; i < waits; i++) { assert.deepEqual(await live.read({ seen: version, waitMs: 8000 }), { version, unchanged: true }); state.now += 700; } return state.reads - from; };
+  await readsIn(1);
+  assert.ok(await readsIn(4) <= 12, "at most 3 reads in each 8 s");
+  shown = "b";
+  const changed = await live.read({ seen: version, waitMs: 8000 });
+  assert.equal(text(changed), "b");
+  // After an input the waits are short, and the gaps start small again.
+  await live.read({ seen: changed.version, waitMs: 2000 });
+  const from = state.reads, start = state.now;
+  await live.read({ seen: changed.version, waitMs: 3500 });
+  assert.ok(state.reads - from >= 3, `${state.reads - from} reads in ${state.now - start} ms`);
+  await live.close();
+});
+
+test("a new picture after a quiet video is read at once, also in a long gap", async () => {
+  const { live, state } = phone(ms => ms < 14_000 ? "a" : "b");
+  // Each read makes frames for 0.4 s, and then the video is quiet until the change.
+  let readAt = 0, reads = 0;
+  Object.defineProperty(state, "videoAt", { get: () => { if (state.reads !== reads) { reads = state.reads; readAt = state.now; } return state.now >= 14_000 ? 14_000 : Math.min(state.now, readAt + 400); } });
+  const { version } = await live.read();
+  let next = await live.read({ seen: version, waitMs: 8000 });
+  while ("unchanged" in next) next = await live.read({ seen: version, waitMs: 8000 });
+  assert.equal(text(next), "b");
+  assert.ok(state.now < 14_600, `read at ${state.now} ms`);
+  await live.close();
+});
+
+test("a read that fails in a long wait is tried again at once, not after the next gap", async () => {
+  const { live, state } = phone(() => "a");
+  state.videoAt = Infinity;
+  const { version } = await live.read();
+  for (let i = 0; i < 3; i++) await live.read({ seen: version, waitMs: 8000 }); // The gap is now at its maximum.
+  const read = state.session!.read, times: number[] = [];
+  state.session!.read = async () => { times.push(state.now); if (times.length === 2 || times.length === 3) throw new Error("no window"); return read(); };
+  await live.read({ seen: version, waitMs: 8000 });
+  assert.ok(times[3] - times[1] < 300, `tried again after ${times[3] - times[1]} ms`);
   assert.equal(state.dumps, 0);
   await live.close();
 });

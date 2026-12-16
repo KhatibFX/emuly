@@ -5,7 +5,7 @@
 //
 // Android lets one tool at a time use UiAutomation, and TalkBack stops while a tool holds it. So:
 //  - the reader is open only while the page asks, and closes after IDLE_CLOSE_MS;
-//  - a still screen gets one read in each wait: the video shows when it changes. After 0.3 s with no read, the reader
+//  - a still screen gets few reads in each wait: the video shows when it changes. After 0.3 s with no read, the reader
 //    leaves UiAutomation, and a tool that we do not know about (a direct adb connection) can use it;
 //  - when such a tool holds it longer than BUSY_MS, the page gets no elements for PAUSE_MS;
 //  - hold(work) closes it before TalkBack steps, `uiautomator`, `am instrument` and the plain GET /ui;
@@ -32,7 +32,15 @@ const HOLD_WAIT_MS = 4_000;
 const STILL_MS = 200;
 const MOVING_MS = 1_200;
 const FAST_MS = 70;
+/**
+ * In a long wait, each read that finds no change doubles the time to the next one. A new connection to UiAutomation
+ * makes Android send video frames of the same picture (measured on Android 16), so each read would start the next
+ * one, and a direct adb tool would find UiAutomation taken most of the time.
+ */
 const SLOW_MS = 500;
+const SLOW_MAX_MS = 4_000;
+/** A video frame after this long with none is a real change, not from our own connection: read at once. */
+const QUIET_MS = 800;
 const CHECK_MS = 2_000;
 /** Keep reading this long after the last change: text can come after the picture. */
 const ACTIVE_MS = 2_000;
@@ -55,7 +63,7 @@ const versionOf = tree => createHash("sha256").update(JSON.stringify([tree.packa
  * @param {{ adb: Function, videoAt?: () => number | undefined, open: () => Promise<any>, dump: () => Promise<any>, now?: () => number, sleep?: (ms: number) => Promise<void> }} options
  */
 export function createLiveUi({ adb, open, dump, videoAt = () => undefined, now = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
-  let session, opening, idle, holds = 0, pausedUntil = 0, failedUntil = 0, failedFor = FAILED_MS, busyAt = -Infinity, checkedAt = 0, turn = 0, current, currentAt = 0, readAt = 0;
+  let session, opening, idle, holds = 0, pausedUntil = 0, failedUntil = 0, failedFor = FAILED_MS, busyAt = -Infinity, checkedAt = 0, turn = 0, current, currentAt = 0, readAt = 0, gap = SLOW_MS;
 
   /** Can the screen differ from the last read? Yes when a video frame came since then, or soon after a change. */
   const active = () => { const video = videoAt(); return video === undefined || video >= readAt || now() - currentAt < ACTIVE_MS; };
@@ -103,7 +111,7 @@ export function createLiveUi({ adb, open, dump, videoAt = () => undefined, now =
     if (!tree) throw new Error("No UI tree");
     const full = { ...tree, width, height };
     const version = versionOf(full);
-    if (version !== current) { current = version; currentAt = now(); }
+    if (version !== current) { current = version; currentAt = now(); gap = SLOW_MS; }
     return { ...full, version };
   }
 
@@ -123,11 +131,23 @@ export function createLiveUi({ adb, open, dump, videoAt = () => undefined, now =
     clearTimeout(idle);
     if (now() - busyAt < PAUSE_MS) await sleep(ROOM_MS);
     checkedAt = 0;
+    if (!long) gap = SLOW_MS;
     let last, checked = false, same = 0, changed = 0, failing = 0, busySince = 0;
     try {
       for (;;) {
-        while (checked && long && current === seen && !active() && mine === turn && now() < end) await sleep(FAST_MS);
-        if (checked && long && current === seen && !active()) return { version: seen, unchanged: true };
+        if (checked && long && current === seen && !failing && !busySince) {
+          const from = now() + gap;
+          let frame = videoAt(), frameAt = now(), fresh = false;
+          gap = Math.min(SLOW_MAX_MS, gap * 2);
+          const wait = () => current === seen && !fresh && (now() < from || !active());
+          while (wait() && mine === turn && now() < end) {
+            await sleep(FAST_MS);
+            if (videoAt() === frame) continue;
+            fresh = now() - frameAt >= QUIET_MS;
+            frame = videoAt(); frameAt = now();
+          }
+          if (wait()) return { version: seen, unchanged: true };
+        }
         let tree;
         try { tree = await once(); }
         catch (error) {
@@ -161,7 +181,7 @@ export function createLiveUi({ adb, open, dump, videoAt = () => undefined, now =
           // A window that opens has no nodes for a moment. That is not the new screen.
           if ((tree.count && time - same >= STILL_MS) || time - changed >= MOVING_MS) return tree;
         } else { changed = 0; if (time >= end || (long && mine !== turn)) return { version: tree.version, unchanged: true }; }
-        await sleep(changed || !long ? FAST_MS : SLOW_MS);
+        if (changed || !long) await sleep(FAST_MS);
       }
     } finally {
       if (mine === turn) { clearTimeout(idle); idle = setTimeout(() => void close(), IDLE_CLOSE_MS); idle.unref?.(); }
