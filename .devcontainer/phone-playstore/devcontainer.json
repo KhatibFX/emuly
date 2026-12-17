@@ -6,17 +6,16 @@
 {
   "name": "Emuly phone (Google Play)",
   // Same small image, privileged mode and features as the standard phone (see that file for the reasons).
-  "image": "mcr.microsoft.com/devcontainers/base:3-ubuntu26.04",
+  "image": "mcr.microsoft.com/devcontainers/base:3-ubuntu26.04@sha256:e15941f70f26542ef9b0ef4bb64f88b8ecdfe8c3372e730ab6e405792805e742",
   "hostRequirements": { "cpus": 4, "memory": "16gb", "storage": "32gb" },
   "privileged": true,
   "features": {
-    "ghcr.io/devcontainers/features/node:1": { "version": "lts" },
-    "ghcr.io/devcontainers/features/sshd:1": {}
+    "ghcr.io/devcontainers/features/sshd:1.1.0": {}
   },
   // prebuild.sh saves EMULY_IMAGE in ~/.emuly-image, and setup.sh reads it there.
   // The server also sends the image in device.env, so either path is enough.
   "onCreateCommand": "EMULY_IMAGE='system-images;android-36;google_apis_playstore;x86_64' bash phone/scripts/prebuild.sh",
   // Without a postCreateCommand, Codespaces runs Oryx (npm install on the app repo).
   "postCreateCommand": "echo 'emuly: skip Oryx'",
-  "postStartCommand": "bash -c 'f=\"$HOME/emuly/scripts/autostart.sh\"; [ -f \"$f\" ] && bash \"$f\"; exit 0'"
+  "postStartCommand": "echo 'conductor: no autostart'"
 }

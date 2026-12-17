@@ -79,6 +79,8 @@ fi
 if [ ! -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ] || [ ! -f "$SDK_DIR/cmdline-tools/latest/.emuly-ok" ]; then
   disposition=installed
   curl -fsSL "$CMD_TOOLS_URL" -o /tmp/tools.zip
+  # conductor: sha256 of commandlinetools-linux-11076708_latest.zip; its sha1 matches Google's repository2-3.xml.
+  echo "2d2d50857e4eb553af5a6dc3ad507a17adf43d115264b1afc116f95c92e5e258  /tmp/tools.zip" | sha256sum -c -
   rm -rf /tmp/tools && unzip -qq /tmp/tools.zip -d /tmp/tools
   rm -rf "$SDK_DIR/cmdline-tools" /tmp/tools.zip
   mkdir -p "$SDK_DIR/cmdline-tools/latest"
@@ -108,18 +110,7 @@ else
 fi
 echo "SDK: $IMAGE at $SDK_DIR"
 
-# --- 4b. Android CLI (installed for interactive use; boot.sh does not use it) ---
-# Measured 2026-11-09 (issue #15): boot.sh boots with the raw emulator and
-# `-no-snapshot`. Do not go back to `android emulator start --cold`: it only
-# skips the snapshot load and still writes a 1.76 GB snapshot on stop, which
-# makes the next wake pay the slow load again.
-ph_begin android_cli
-disposition=already_present
-if [ ! -x "$HOME/.local/bin/android" ]; then
-  disposition=installed
-  curl -fsSL https://dl.google.com/android/cli/latest/linux_x86_64/install.sh | bash -s -- 2>&1 | tail -1
-fi
-ph_end succeeded none "$disposition"
+# --- 4b. Android CLI: removed in the conductor fork (curl | bash of a `latest` script; boot.sh does not use it) ---
 # Pin SDK + opt out of usage metrics
 printf -- '--sdk=%s\n--no-metrics\n' "$SDK_DIR" > "$HOME/.androidrc"
 
